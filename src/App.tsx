@@ -7,6 +7,11 @@ import { CenterPanel } from './components/CenterPanel.tsx';
 import { Inspector } from './components/Inspector.tsx';
 import { BottomPanel } from './components/BottomPanel.tsx';
 import { useIsNarrow } from './useIsNarrow.ts';
+import { fetchModelBytes, fileNameFromUrl, sniffFormat } from './modelUrl.ts';
+
+// Page query parameter naming a model link to load. Not "url": Vite's dev
+// server reserves ?url (asset-URL imports) and rejects such page requests.
+const MODEL_URL_PARAM = 'model';
 
 // ── Context ───────────────────────────────────────────────────────────────────
 
@@ -14,6 +19,7 @@ interface AppContextValue {
   state: AppState;
   dispatch: React.Dispatch<Action>;
   loadFile: (file: File) => Promise<void>;
+  loadUrl: (url: string) => Promise<string | null>;  // returns error message or null on success
   loadJson: (text: string) => string | null;  // returns error message or null on success
   runInference: (overrideJson?: string) => void;
 }
@@ -53,34 +59,81 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
   }, [initialModelJson]);
 
+  // Keep ?model= in the page address in sync with what's on screen: set for a
+  // model loaded from a link, cleared for one from a local file, pasted JSON,
+  // or a closed model, so a refresh or copied link never brings back a
+  // different model than the one shown.
+  const setModelParam = useCallback((value: string | null) => {
+    if (widgetMode) return;
+    const page = new URL(window.location.href);
+    if (value) page.searchParams.set(MODEL_URL_PARAM, value);
+    else if (page.searchParams.has(MODEL_URL_PARAM)) page.searchParams.delete(MODEL_URL_PARAM);
+    else return;
+    window.history.replaceState(null, '', page);
+  }, [widgetMode]);
+
+  // Parse model bytes from any source (file, URL) and load them.
+  // Throws on parse failure; the caller decides how to report it.
+  const loadBytes = useCallback((buf: ArrayBuffer, name: string) => {
+    const model = sniffFormat(buf) === 'json'
+      ? fromJSON(new TextDecoder().decode(buf))
+      : fromProtoBinary(buf);
+    const validation = validate(model);
+    dispatch({ type: 'LOAD_MODEL', model, fileName: name, validation, fileSize: buf.byteLength });
+
+    if (validation.valid) {
+      addLog('success', `Loaded ${name} — ${model.nodes?.length ?? 0} nodes, ${model.tensor_entries?.length ?? 0} tensors`);
+    } else {
+      addLog('warn', `Loaded ${name} with ${validation.errors.length} validation error(s)`);
+      for (const err of validation.errors.slice(0, 5)) {
+        addLog('error', `[${err.path}] ${err.message}`);
+      }
+    }
+  }, [addLog]);
+
   const loadFile = useCallback(async (file: File) => {
     try {
       addLog('info', `Loading ${file.name}…`);
-      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-      const isProto = ext === 'omle';
-      let model;
-      if (isProto) {
-        const buf = await file.arrayBuffer();
-        model = fromProtoBinary(buf);
-      } else {
-        const text = await file.text();
-        model = fromJSON(text);
-      }
-      const validation = validate(model);
-      dispatch({ type: 'LOAD_MODEL', model, fileName: file.name, validation, fileSize: file.size });
-
-      if (validation.valid) {
-        addLog('success', `Loaded ${file.name} — ${model.nodes?.length ?? 0} nodes, ${model.tensor_entries?.length ?? 0} tensors`);
-      } else {
-        addLog('warn', `Loaded ${file.name} with ${validation.errors.length} validation error(s)`);
-        for (const err of validation.errors.slice(0, 5)) {
-          addLog('error', `[${err.path}] ${err.message}`);
-        }
-      }
+      loadBytes(await file.arrayBuffer(), file.name);
+      setModelParam(null);
     } catch (e) {
       addLog('error', `Failed to load ${file.name}: ${(e as Error).message}`);
     }
-  }, [addLog]);
+  }, [addLog, loadBytes, setModelParam]);
+
+  const loadUrl = useCallback(async (input: string): Promise<string | null> => {
+    try {
+      addLog('info', `Fetching ${input}…`);
+      const { url, buf } = await fetchModelBytes(input);
+      loadBytes(buf, fileNameFromUrl(url));
+      // Make the page link shareable: reopening it loads the same model.
+      setModelParam(input.trim());
+      return null;
+    } catch (e) {
+      const msg = (e as Error).message;
+      addLog('error', `Failed to load ${input}: ${msg}`);
+      return msg;
+    }
+  }, [addLog, loadBytes, setModelParam]);
+
+  // Closing the model clears the link too. Only on a loaded → null transition:
+  // at startup the model is null while the ?model= fetch is still in flight.
+  const hadModel = useRef(false);
+  useEffect(() => {
+    if (state.model) hadModel.current = true;
+    else if (hadModel.current) { hadModel.current = false; setModelParam(null); }
+  }, [state.model, setModelParam]);
+
+  // Load the model named by ?model= on startup, e.g. viewer.html?model=https://…/model.omle
+  const urlParamLoaded = useRef(false);
+  useEffect(() => {
+    if (widgetMode || initialModelJson || urlParamLoaded.current) return;
+    const param = new URLSearchParams(window.location.search).get(MODEL_URL_PARAM);
+    if (!param) return;
+    urlParamLoaded.current = true;  // StrictMode runs effects twice in dev
+    void loadUrl(param);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadJson = useCallback((text: string): string | null => {
     try {
@@ -96,11 +149,12 @@ export default function App({ initialModelJson, widgetMode = false }: {
           addLog('error', `[${err.path}] ${err.message}`);
         }
       }
+      setModelParam(null);
       return null;
     } catch (e) {
       return (e as Error).message;
     }
-  }, [addLog]);
+  }, [addLog, setModelParam]);
 
   const runInference = useCallback((overrideJson?: string) => {
     const { model, inferenceInputJson } = state;
@@ -145,7 +199,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
   }, [state, addLog]);
 
   return (
-    <AppContext.Provider value={{ state, dispatch, loadFile, loadJson, runInference }}>
+    <AppContext.Provider value={{ state, dispatch, loadFile, loadUrl, loadJson, runInference }}>
       <Layout widgetMode={widgetMode} />
     </AppContext.Provider>
   );

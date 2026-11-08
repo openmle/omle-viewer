@@ -9,6 +9,7 @@ import { TreeEnsembleView } from '../graph/explain/TreeEnsembleView.tsx';
 import { LinearView } from '../graph/explain/LinearView.tsx';
 import { NaiveBayesView } from '../graph/explain/NaiveBayesView.tsx';
 import { ClusteringView } from '../graph/explain/ClusteringView.tsx';
+import { resolveScopedSteps } from '../graph/scopedSteps.ts';
 
 function _isMLNode(node: Node): boolean {
   return !!(node.tree || node.tree_ensemble || node.linear || node.neural_network ||
@@ -17,9 +18,12 @@ function _isMLNode(node: Node): boolean {
 
 export function NodeView({ node }: { node: Node }) {
   const { state, dispatch } = useApp();
-  const { inferenceSteps } = state;
+  const { inferenceSteps, selection } = state;
 
-  const step = inferenceSteps?.find(s => s.nodeId === `node:${node.name}`) ?? null;
+  // A node inside a composite has its step nested under the composite's step,
+  // so look it up in the scope the node was selected from.
+  const step = resolveScopedSteps(inferenceSteps, selection?.compositePath ?? [])
+    ?.find(s => s.nodeId === `node:${node.name}`) ?? null;
   const bodyType = getBodyType(node);
 
   const titleBlock = (

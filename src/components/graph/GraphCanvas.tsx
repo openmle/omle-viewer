@@ -155,6 +155,21 @@ export function GraphCanvas() {
     if (!inferenceSteps) { setIsPlaying(false); }
   }, [inferenceSteps]);
 
+  // Move playback to a step and point the inspector at that step's node, so
+  // the right panel shows the Execution tab of whatever just ran. Only
+  // playback actions call this — finishing a run leaves the selection alone,
+  // since inference is often started from an inspector view.
+  const goToStep = useCallback((idx: number) => {
+    dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx });
+    const step = scopedSteps?.[idx];
+    if (!step?.nodeId.startsWith('node:')) return;
+    dispatch({ type: 'SET_STEP_SELECTION', selection: {
+      kind: 'node', id: step.nodeId.slice('node:'.length),
+      ...(compositePath.length > 0 ? { compositePath } : {}),
+    } });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedSteps, compositeKey, dispatch]);
+
   // Keep a ref so the interval callback always sees the latest step index
   const stepIdxRef = useRef(inferenceStepIdx);
   stepIdxRef.current = inferenceStepIdx;
@@ -166,13 +181,13 @@ export function GraphCanvas() {
       const next = stepIdxRef.current + 1;
       if (next >= scopedSteps.length) {
         setIsPlaying(false);
-        dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: scopedSteps.length - 1 });
+        goToStep(scopedSteps.length - 1);
       } else {
-        dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: next });
+        goToStep(next);
       }
     }, 700);
     return () => { if (playIntervalRef.current) clearInterval(playIntervalRef.current); };
-  }, [isPlaying, scopedSteps, dispatch]);
+  }, [isPlaying, scopedSteps, goToStep]);
 
   // Scroll the active node into rough center when step changes
   useEffect(() => {
@@ -532,16 +547,16 @@ export function GraphCanvas() {
           stepIdx={scopedIdx}
           isPlaying={isPlaying}
           onPlay={() => {
-            if (scopedIdx >= scopedSteps.length - 1) {
-              dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: 0 });
-            }
+            // Also selects the current step's node right away, rather than
+            // waiting for the first tick.
+            goToStep(scopedIdx >= scopedSteps.length - 1 ? 0 : scopedIdx);
             setIsPlaying(true);
           }}
           onPause={() => setIsPlaying(false)}
-          onFirst={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: 0 }); }}
-          onLast={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: scopedSteps.length - 1 }); }}
-          onPrev={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: Math.max(0, scopedIdx - 1) }); }}
-          onNext={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx: Math.min(scopedSteps.length - 1, scopedIdx + 1) }); }}
+          onFirst={() => { setIsPlaying(false); goToStep(0); }}
+          onLast={() => { setIsPlaying(false); goToStep(scopedSteps.length - 1); }}
+          onPrev={() => { setIsPlaying(false); goToStep(Math.max(0, scopedIdx - 1)); }}
+          onNext={() => { setIsPlaying(false); goToStep(Math.min(scopedSteps.length - 1, scopedIdx + 1)); }}
           onClose={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEPS', steps: null }); }}
         />
       )}

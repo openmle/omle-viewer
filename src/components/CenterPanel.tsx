@@ -343,6 +343,7 @@ export function CenterPanel() {
 
 function DropTarget({ onFile, onOpenJson }: { onFile: (f: File) => void; onOpenJson: () => void }) {
   const [dragging, setDragging] = useState(false);
+  const [showUrl, setShowUrl] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -380,13 +381,78 @@ function DropTarget({ onFile, onOpenJson }: { onFile: (f: File) => void; onOpenJ
         <span style={styles.dividerLine} />
       </div>
 
-      <button
-        style={styles.jsonBtn}
-        onClick={e => { e.stopPropagation(); onOpenJson(); }}
-      >
-        <span style={styles.jsonBtnIcon}>{'{ }'}</span>
-        Paste JSON
-      </button>
+      <div style={styles.altBtnRow}>
+        <button
+          style={styles.jsonBtn}
+          onClick={e => { e.stopPropagation(); onOpenJson(); }}
+        >
+          <span style={styles.jsonBtnIcon}>{'{ }'}</span>
+          Paste JSON
+        </button>
+        <button
+          style={styles.jsonBtn}
+          aria-expanded={showUrl}
+          onClick={e => { e.stopPropagation(); setShowUrl(v => !v); }}
+        >
+          <span style={styles.jsonBtnIcon}>🔗</span>
+          Load from URL
+        </button>
+
+        {/* Positioned under the buttons, out of flow, so opening it doesn't shift the screen */}
+        {showUrl && <UrlForm onCancel={() => setShowUrl(false)} />}
+      </div>
+    </div>
+  );
+}
+
+// ── Load-from-URL form ────────────────────────────────────────────────────────
+
+function UrlForm({ onCancel }: { onCancel: () => void }) {
+  const { loadUrl } = useApp();
+  const [url, setUrl] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!url.trim() || loading) return;
+    setLoading(true);
+    setError(null);
+    const err = await loadUrl(url);
+    // On success the model loads and this form unmounts with the drop target.
+    if (err) { setError(err); setLoading(false); }
+  };
+
+  return (
+    // Clicks inside the form must not reach the drop target's file picker.
+    <div style={styles.urlForm} onClick={e => e.stopPropagation()}>
+      <div style={styles.urlRow}>
+        <input
+          autoFocus
+          type="url"
+          style={styles.urlInput}
+          value={url}
+          placeholder="https://…/model.omle"
+          disabled={loading}
+          onChange={e => { setUrl(e.target.value); setError(null); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') void submit();
+            if (e.key === 'Escape') onCancel();
+          }}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <button
+          style={{ ...styles.editorBtn, ...styles.editorBtnPrimary, opacity: url.trim() && !loading ? 1 : 0.6 }}
+          disabled={!url.trim() || loading}
+          onClick={() => void submit()}
+        >
+          {loading ? 'Loading…' : 'Load'}
+        </button>
+        <button style={styles.editorBtn} disabled={loading} onClick={onCancel}>Cancel</button>
+      </div>
+      {error
+        ? <div style={styles.urlError}>{error}</div>
+        : <div style={styles.urlHint}>Any direct link to a .omle or .json file.</div>}
     </div>
   );
 }
@@ -519,6 +585,20 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 12, color: 'var(--t-text3)', fontFamily: 'inherit',
   },
   jsonBtnIcon: { fontFamily: 'monospace', fontSize: 12, color: 'var(--t-accent)', fontWeight: 600 },
+  altBtnRow: { position: 'relative', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  urlForm: {
+    position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)',
+    display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10,
+    width: 'min(520px, calc(100vw - 64px))', cursor: 'default',
+  },
+  urlRow: { display: 'flex', gap: 6 },
+  urlInput: {
+    flex: 1, minWidth: 0, padding: '5px 10px', borderRadius: 5,
+    border: '1px solid var(--t-frame)', background: 'var(--t-canvas)',
+    color: 'var(--t-text2)', fontSize: 12, fontFamily: 'inherit', outline: 'none',
+  },
+  urlHint: { fontSize: 11, color: 'var(--t-muted)', textAlign: 'center' },
+  urlError: { fontSize: 12, color: 'var(--t-err)', lineHeight: 1.5, textAlign: 'center' },
 
   // JSON editor
   editorRoot: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-bg)' },

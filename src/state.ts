@@ -65,6 +65,10 @@ export interface AppState {
   selection: Selection | null;
   selectionHistory: (Selection | null)[];
   selectionCursor: number;
+  // True while the current selection was set by inference stepping rather than
+  // by the user, so successive steps overwrite one history entry instead of
+  // flooding back/forward with every node the playback passed through.
+  selectionFollowsStep: boolean;
   validation: ValidationResult | null;
   logs: LogEntry[];
   inferenceInputJson: string;
@@ -85,6 +89,7 @@ export type Action =
   | { type: 'LOAD_MODEL'; model: OMLEModel; fileName: string; validation: ValidationResult; fileSize?: number; fileSizeEstimated?: boolean }
   | { type: 'CLEAR_MODEL' }
   | { type: 'SET_SELECTION'; selection: Selection | null }
+  | { type: 'SET_STEP_SELECTION'; selection: Selection }
   | { type: 'SELECTION_BACK' }
   | { type: 'SELECTION_FORWARD' }
   | { type: 'SET_VALIDATION'; validation: ValidationResult }
@@ -121,6 +126,7 @@ export function reducer(state: AppState, action: Action): AppState {
         selection: initSel,
         selectionHistory: [initSel],
         selectionCursor: 0,
+        selectionFollowsStep: false,
         inferenceInputJson: '{}',
         inferenceOutputJson: null,
         inferenceSteps: null,
@@ -140,6 +146,7 @@ export function reducer(state: AppState, action: Action): AppState {
         selection: null,
         selectionHistory: [null],
         selectionCursor: 0,
+        selectionFollowsStep: false,
         validation: null,
         inferenceInputJson: '{}',
         inferenceOutputJson: null,
@@ -152,17 +159,33 @@ export function reducer(state: AppState, action: Action): AppState {
         selection: action.selection,
         selectionHistory: [...history, action.selection],
         selectionCursor: history.length,
+        selectionFollowsStep: false,
+      };
+    }
+
+    case 'SET_STEP_SELECTION': {
+      // Consecutive steps replace the entry the previous step pushed; the first
+      // step after a user selection pushes, so "back" returns to what the user
+      // had selected before playback took over.
+      const keep = state.selectionFollowsStep ? state.selectionCursor : state.selectionCursor + 1;
+      const history = state.selectionHistory.slice(0, keep);
+      return {
+        ...state,
+        selection: action.selection,
+        selectionHistory: [...history, action.selection],
+        selectionCursor: history.length,
+        selectionFollowsStep: true,
       };
     }
 
     case 'SELECTION_BACK': {
       const cursor = Math.max(0, state.selectionCursor - 1);
-      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null };
+      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null, selectionFollowsStep: false };
     }
 
     case 'SELECTION_FORWARD': {
       const cursor = Math.min(state.selectionHistory.length - 1, state.selectionCursor + 1);
-      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null };
+      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null, selectionFollowsStep: false };
     }
 
     case 'SET_VALIDATION':
@@ -228,6 +251,7 @@ export const initialState: AppState = {
   selection: null,
   selectionHistory: [null],
   selectionCursor: 0,
+  selectionFollowsStep: false,
   validation: null,
   logs: [],
   inferenceInputJson: '{}',
