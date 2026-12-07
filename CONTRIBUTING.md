@@ -118,7 +118,7 @@ also copied into `python/` so `license-files` can find it.
 ## Tests and CI
 
 `.github/workflows/test.yml` runs the frontend lint, typecheck and build, and
-the Python lint on 3.10 through 3.14.
+the Python lint on 3.10 through 3.15.
 
 There is no Python test suite yet; adding one is welcome, and
 `display._build_viewer_html` is the natural place to start.
