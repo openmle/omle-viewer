@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection, Expression } from '@openmle/omle';
 import { scalarToNumber, tensorToData } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
@@ -47,13 +47,18 @@ export function NodeView({ node }: { node: Node }) {
     : ['summary', 'raw'] as const;
   type Tab = typeof tabs[number];
 
-  const [tab, setTab] = useState<Tab>(step ? 'execution' : 'summary');
+  const [tabState, setTab] = useState<Tab>(step ? 'execution' : 'summary');
 
-  // When the selected node changes, switch to execution tab if data is available
-  useEffect(() => {
+  // Open the Execution tab when the selected node changes or gains step data
+  // (a run just finished); leave it when the data goes away (steps closed).
+  const stepKey = `${node.name}|${step ? 1 : 0}`;
+  const [prevStepKey, setPrevStepKey] = useState(stepKey);
+  if (prevStepKey !== stepKey) {
+    setPrevStepKey(stepKey);
     setTab(step ? 'execution' : 'summary');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node.name]);
+  }
+  // Never render an Execution tab without data to show.
+  const tab: Tab = tabState === 'execution' && !step ? 'summary' : tabState;
 
   return (
     <div style={styles.root}>
@@ -266,9 +271,32 @@ function TensorValue({ name, tensor, role }: { name: string; tensor: SerializedT
   );
 }
 
+// Values shown per page in the Execution tab; "show more" reveals the next page.
+const VALUE_PAGE = 64;
+// Up to this many columns, a 2-D+ tensor is drawn as an aligned grid; wider
+// rows are drawn as labelled blocks of wrapping chips (no horizontal scroll).
+const GRID_MAX_COLS = 8;
+
 function ValueData({ data, shape, role }: { data: (number | string | boolean)[]; shape: number[]; role: 'input' | 'output' }) {
+  const [limit, setLimit] = useState(VALUE_PAGE);
+  const [prevData, setPrevData] = useState(data);
+  if (prevData !== data) {          // new tensor (node or step changed): back to the first page
+    setPrevData(data);
+    setLimit(VALUE_PAGE);
+  }
+
+  // Every chip gets the width of the longest value in the tensor (not just the
+  // visible page, so "show more" doesn't reflow), and chips sit on an
+  // auto-fill grid: every full row holds the same number of values.
+  const chipCols = useMemo(() => {
+    let maxLen = 1;
+    for (const v of data) maxLen = Math.max(maxLen, fmtVal(v).length);
+    return `repeat(auto-fill, minmax(calc(${maxLen}ch + 12px), 1fr))`;
+  }, [data]);
+
   const posColor = role === 'output' ? 'var(--t-ok)' : 'var(--t-accent2)';
   const negColor = 'var(--t-err)';
+  const colorOf = (v: number | string | boolean) => (typeof v === 'number' && v < 0 ? negColor : posColor);
 
   if (data.length === 0) {
     return <span style={styles.tvEmpty}>[ ]</span>;
@@ -277,53 +305,89 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
   // Scalar or single value — show prominently
   if (data.length === 1) {
     const v = data[0];
-    return (
-      <span style={{ ...styles.tvBig, color: typeof v === 'number' && v < 0 ? negColor : posColor }}>
-        {fmtVal(v)}
-      </span>
-    );
+    return <span style={{ ...styles.tvBig, color: colorOf(v) }}>{fmtVal(v)}</span>;
   }
 
-  // 2-D — render as a small grid (cap at 4 rows × 8 cols)
-  if (shape.length === 2) {
-    const rows = Math.min(shape[0], 4);
-    const cols = Math.min(shape[1], 8);
-    const nc   = shape[1];
-    return (
-      <div style={styles.tvGrid}>
-        {Array.from({ length: rows }, (_, r) =>
-          Array.from({ length: cols }, (_, c) => {
-            const v = data[r * nc + c];
-            return (
-              <span key={`${r}-${c}`} style={{ ...styles.tvCell, color: typeof v === 'number' && v < 0 ? negColor : posColor }}>
-                {fmtVal(v)}
-              </span>
-            );
-          })
-        )}
-        {(shape[0] > 4 || shape[1] > 8) && (
-          <span style={{ ...styles.tvCell, color: 'var(--t-muted)', gridColumn: '1/-1' }}>
-            … {data.length} total
-          </span>
-        )}
+  const total = data.length;
+  const shown = Math.min(limit, total);
+  const visible = data.slice(0, shown);
+
+  // Rank ≥ 2: one block per row of the last dimension.
+  const lastDim = shape.length >= 2 ? shape[shape.length - 1] : 0;
+  const rowed = lastDim > 0 && total % lastDim === 0;
+
+  let body: React.ReactNode;
+  if (rowed && lastDim <= GRID_MAX_COLS) {
+    // Narrow rows — aligned grid, one tensor row per grid row.
+    body = (
+      <div style={{ ...styles.tvGrid, gridTemplateColumns: `repeat(${lastDim}, minmax(0, 1fr))` }}>
+        {visible.map((v, i) => (
+          <span key={i} title={String(v)} style={{ ...styles.tvCell, color: colorOf(v) }}>{fmtVal(v)}</span>
+        ))}
+      </div>
+    );
+  } else if (rowed) {
+    // Wide rows — each row is a labelled block of wrapping chips.
+    const lead = shape.slice(0, -1);
+    const rows: React.ReactNode[] = [];
+    for (let start = 0; start < shown; start += lastDim) {
+      const r = start / lastDim;
+      rows.push(
+        <div key={r} style={styles.tvRowBlock}>
+          <span style={styles.tvRowLabel}>[{rowIndex(r, lead).join(',')}]</span>
+          <div style={{ ...styles.tvChips, gridTemplateColumns: chipCols }}>
+            {visible.slice(start, start + lastDim).map((v, j) => (
+              <span key={j} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
+            ))}
+          </div>
+        </div>,
+      );
+    }
+    body = <>{rows}</>;
+  } else {
+    // 1-D (or unknown shape) — wrapping chips.
+    body = (
+      <div style={{ ...styles.tvChips, gridTemplateColumns: chipCols }}>
+        {visible.map((v, i) => (
+          <span key={i} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
+        ))}
       </div>
     );
   }
 
-  // 1-D vector — show chips
-  const show = data.slice(0, 12);
+  const remaining = total - shown;
   return (
-    <div style={styles.tvChips}>
-      {show.map((v, i) => (
-        <span key={i} style={{ ...styles.tvChip, color: typeof v === 'number' && v < 0 ? negColor : posColor }}>
-          {fmtVal(v)}
-        </span>
-      ))}
-      {data.length > 12 && (
-        <span style={{ ...styles.tvChip, color: 'var(--t-muted)' }}>+{data.length - 12}</span>
+    <>
+      {body}
+      {(remaining > 0 || shown > VALUE_PAGE) && (
+        <div style={styles.tvMore}>
+          <span>{shown.toLocaleString()} of {total.toLocaleString()} values</span>
+          {remaining > 0 && (
+            <button style={styles.tvMoreBtn} onClick={() => setLimit(l => l + VALUE_PAGE)}>
+              ▼ show {Math.min(VALUE_PAGE, remaining)} more
+            </button>
+          )}
+          {remaining > VALUE_PAGE && (
+            <button style={styles.tvMoreBtn} onClick={() => setLimit(total)}>show all</button>
+          )}
+          {shown > VALUE_PAGE && (
+            <button style={styles.tvMoreBtn} onClick={() => setLimit(VALUE_PAGE)}>▲ collapse</button>
+          )}
+        </div>
       )}
-    </div>
+    </>
   );
+}
+
+/** Multi-index of flat row `r` over the leading dims (all but the last). */
+function rowIndex(r: number, lead: number[]): number[] {
+  const idx = new Array<number>(lead.length);
+  for (let d = lead.length - 1; d >= 0; d--) {
+    const n = lead[d] > 0 ? lead[d] : Infinity;
+    idx[d] = r % n;
+    r = Math.floor(r / n);
+  }
+  return idx;
 }
 
 // ── Body summaries (static) ───────────────────────────────────────────────────
@@ -799,8 +863,12 @@ const styles: Record<string, React.CSSProperties> = {
   tvNull: { fontSize: 11, color: 'var(--t-err)', fontStyle: 'italic' },
   tvEmpty: { fontSize: 11, color: 'var(--t-muted)', fontFamily: 'monospace' },
   tvBig: { fontFamily: 'monospace', fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' },
-  tvGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(52px, 1fr))', gap: 2 },
-  tvCell: { fontFamily: 'monospace', fontSize: 10, padding: '2px 4px', background: 'var(--t-surface)', borderRadius: 3, textAlign: 'right' },
-  tvChips: { display: 'flex', flexWrap: 'wrap', gap: 3 },
-  tvChip: { fontFamily: 'monospace', fontSize: 10, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4 },
+  tvGrid: { display: 'grid', gap: 2 },
+  tvRowBlock: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 4 },
+  tvRowLabel: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-muted)', flexShrink: 0, minWidth: 24, paddingTop: 2 },
+  tvMore: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, fontSize: 10, color: 'var(--t-muted)' },
+  tvMoreBtn: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 10, color: 'var(--t-accent)' },
+  tvCell: { fontFamily: 'monospace', fontSize: 10, padding: '2px 4px', background: 'var(--t-surface)', borderRadius: 3, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  tvChips: { display: 'grid', gap: 3, flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: 10 },
+  tvChip: { fontFamily: 'monospace', fontSize: 10, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4, textAlign: 'right', whiteSpace: 'nowrap' },
 };
