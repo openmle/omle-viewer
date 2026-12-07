@@ -12,7 +12,7 @@ import { EdgePath } from './EdgePath.tsx';
 import { MiniMap } from './MiniMap.tsx';
 import { ScopeView } from './ScopeView.tsx';
 import { StepOverlay } from './StepOverlay.tsx';
-import { ExplainPanel } from './ExplainPanel.tsx';
+import { useIsNarrow } from '../../useIsNarrow.ts';
 
 interface ViewState { tx: number; ty: number; scale: number }
 
@@ -29,6 +29,7 @@ interface NodeDrag {
 
 export function GraphCanvas() {
   const { state, dispatch } = useApp();
+  const isNarrow = useIsNarrow();
   const { model, validation, selection, inferenceSteps, inferenceStepIdx, navHistory, navCursor } = state;
 
   // Composite path is driven by the nav entry, not local state
@@ -156,9 +157,8 @@ export function GraphCanvas() {
   }, [inferenceSteps]);
 
   // Move playback to a step and point the inspector at that step's node, so
-  // the right panel shows the Execution tab of whatever just ran. Only
-  // playback actions call this — finishing a run leaves the selection alone,
-  // since inference is often started from an inspector view.
+  // the right panel shows the Execution tab of whatever just ran. Called by
+  // playback actions and when a run finishes (below).
   const goToStep = useCallback((idx: number) => {
     dispatch({ type: 'SET_INFERENCE_STEP_IDX', idx });
     const step = scopedSteps?.[idx];
@@ -169,6 +169,14 @@ export function GraphCanvas() {
     } });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedSteps, compositeKey, dispatch]);
+
+  // A finished run selects step 0's node, so the right panel opens on its
+  // Execution tab. Keyed on the steps array only: entering a composite scope
+  // changes scopedSteps but must not re-select.
+  useEffect(() => {
+    if (inferenceSteps && scopedSteps && scopedSteps.length > 0) goToStep(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inferenceSteps]);
 
   // Keep a ref so the interval callback always sees the latest step index
   const stepIdxRef = useRef(inferenceStepIdx);
@@ -500,8 +508,11 @@ export function GraphCanvas() {
             );
           })}
 
-          {/* Step value overlay */}
-          {activeStep && activeNodeId && (() => {
+          {/* Step value card — narrow layout only. On wide layouts the right
+              panel follows the step and its Execution tab shows every value;
+              on narrow ones that panel is a closed drawer, so this card is the
+              only place the values appear. */}
+          {isNarrow && activeStep && activeNodeId && (() => {
             const node = displayNodes.get(activeNodeId);
             return node ? (
               <StepOverlay
@@ -523,11 +534,6 @@ export function GraphCanvas() {
         containerRef={containerRef}
         onNavigate={handleMiniMapNavigate}
       />
-
-      {/* Structured model explain panel */}
-      {activeStep?.explain && (
-        <ExplainPanel explain={activeStep.explain} nodeName={activeStep.nodeName} />
-      )}
 
       {showScope && (
         <ScopeView
