@@ -38,7 +38,7 @@ Issues = "https://github.com/openmle/omle-viewer/issues"
 dev = [
     "jupyterlab>=4.0",
     "pytest>=8.0",
-    "ruff>=0.16",
+    "ruff==0.16.7",  # same as the ruff-pre-commit rev in .pre-commit-config.yaml
     # Local enforcement of ../.pre-commit-config.yaml. The hook lives in
     # .git/hooks/, which no clone inherits, so it needs a one-time
     # `pre-commit install` per checkout; CI runs the same config.

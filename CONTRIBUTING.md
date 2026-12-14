@@ -94,6 +94,7 @@ enabled with a wall of suppressions.
 **Python** follows the
 [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html),
 enforced by `ruff check python/` (configured in `python/pyproject.toml`).
+`python/pyproject.toml`'s dev extra pins `ruff` to the version of the `ruff-pre-commit` hook in `.pre-commit-config.yaml`, so a local `ruff check` and CI agree; change the two together.
 
 Prefix intentionally unused names with `_` — that is the agreed opt-out for both
 linters.
