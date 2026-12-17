@@ -34,7 +34,12 @@ export function GraphCanvas() {
 
   // Composite path is driven by the nav entry, not local state
   const currentView = navHistory[navCursor]?.view;
-  const compositePath: string[] = currentView?.kind === 'composite' ? currentView.compositePath : [];
+  // Memoised: a fresh [] each render would rebuild graphData (and every
+  // callback below that reads the path) on every render.
+  const compositePath = useMemo<string[]>(
+    () => (currentView?.kind === 'composite' ? currentView.compositePath : []),
+    [currentView],
+  );
   // Stable key representing the current graph content (changes only when canvas changes)
   const compositeKey = compositePath.join('\0');
 
@@ -357,7 +362,7 @@ export function GraphCanvas() {
         ...(compositePath.length > 0 ? { compositePath } : {}),
       } });
     }
-  }, [dispatch, compositePath, model]);
+  }, [dispatch, compositePath]);
 
   const handleEnterComposite = useCallback((nodeId: string) => {
     const name = nodeId.replace(/^node:/, '');

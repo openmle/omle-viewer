@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../App.tsx';
 import { generateSampleInput } from '../sampleGenerator.ts';
 import { VerificationView } from './views/VerificationView.tsx';
@@ -12,7 +12,9 @@ export function BottomPanel() {
   const [sampleIdx, setSampleIdx] = useState(0);
   const logListRef = useRef<HTMLDivElement>(null);
 
-  const samples = model?.sample_inputs?.cases ?? [];
+  // Memoised so the fallback [] is not a new array each render, which would
+  // make buildSampleJson below a new function each render too.
+  const samples = useMemo(() => model?.sample_inputs?.cases ?? [], [model]);
 
   const buildSampleJson = useCallback((idx: number): string => {
     const sc = samples[idx];
