@@ -146,4 +146,3 @@ vite.config.ts.timestamp-*
 /python/src/omle_viewer/_version.py
 **/.DS_Store
 __pycache__/
-
