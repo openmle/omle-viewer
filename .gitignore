@@ -144,3 +144,5 @@ vite.config.ts.timestamp-*
 *.egg-info
 # setuptools-scm generated version file
 /python/src/omle_viewer/_version.py
+**/.DS_Store
+__pycache__/
