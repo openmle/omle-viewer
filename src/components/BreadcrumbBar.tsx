@@ -1,7 +1,16 @@
+import { FONT } from './typography.ts';
 import React from 'react';
 import { useApp } from '../App.tsx';
+import { shortcuts } from './shortcuts.ts';
 
-export function BreadcrumbBar({ onOpenJsonEditor }: { onOpenJsonEditor?: () => void }) {
+interface BreadcrumbBarProps {
+  onOpenJsonEditor: () => void;
+  onSearch: () => void;
+  maximized: boolean;
+  onToggleMaximize: () => void;
+}
+
+export function BreadcrumbBar({ onOpenJsonEditor, onSearch, maximized, onToggleMaximize }: BreadcrumbBarProps) {
   const { state, dispatch } = useApp();
   const { model, fileName, navHistory, navCursor } = state;
 
@@ -56,15 +65,20 @@ export function BreadcrumbBar({ onOpenJsonEditor }: { onOpenJsonEditor?: () => v
         </React.Fragment>
       ))}
 
-      {/* JSON editor button */}
-      {onOpenJsonEditor && (
-        <>
-          <div style={{ flex: 1 }} />
-          <button style={styles.jsonBtn} title="Open JSON editor" onClick={onOpenJsonEditor}>
-            {'{ }'}
-          </button>
-        </>
-      )}
+      <div style={{ flex: 1 }} />
+      <button className="canvas-action" {...shortcuts.search.props} onClick={onSearch}>
+        <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.7" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.5" /><path d="M12 12l5.5 5.5" />
+        </svg>
+      </button>
+      <button className="canvas-action" {...(maximized ? shortcuts.restore : shortcuts.maximize).props} onClick={onToggleMaximize}>
+        <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
+          <path d={maximized ? 'M3 7h4V3m6 0v4h4m0 6h-4v4m-6 0v-4H3' : 'M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5'} />
+        </svg>
+      </button>
+      <button style={styles.jsonBtn} title="Open JSON editor" onClick={onOpenJsonEditor}>
+        {'{ }'}
+      </button>
     </div>
   );
 }
@@ -80,7 +94,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderBottom: '1px solid var(--t-line)',
     background: 'var(--t-bg)',
     fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
-    fontSize: 12,
+    fontSize: FONT.body,
   },
   navBtn: {
     background: 'none',
@@ -109,7 +123,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: 'none',
     cursor: 'pointer',
     color: 'var(--t-text4)',
-    fontSize: 12,
+    fontSize: FONT.body,
     padding: '2px 4px',
     borderRadius: 3,
     maxWidth: 160,
@@ -124,13 +138,14 @@ const styles: Record<string, React.CSSProperties> = {
   },
   sep: {
     color: 'var(--t-muted)',
-    fontSize: 11,
+    fontSize: FONT.small,
     userSelect: 'none',
   },
   jsonBtn: {
+    flexShrink: 0, marginLeft: 4,
     background: 'none', border: '1px solid var(--t-frame)', borderRadius: 4,
     cursor: 'pointer', color: 'var(--t-text4)',
-    fontFamily: 'monospace', fontSize: 11, fontWeight: 600,
+    fontFamily: 'monospace', fontSize: FONT.small, fontWeight: 600,
     padding: '1px 7px', lineHeight: '18px',
   },
 };

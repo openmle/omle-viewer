@@ -239,7 +239,7 @@ function TreeNode({ n, tree, arrays, featureNames, onPath }: { n: LayoutNode; tr
   const x = n.x - NODE_W / 2;
   const y = n.y;
 
-  const borderColor = onPath ? 'var(--t-node-path-b)' : n.isLeaf ? 'var(--t-ok-bg)' : 'var(--t-tree-edge)';
+  const borderColor = onPath ? 'var(--t-node-path-b)' : n.isLeaf ? 'var(--t-leaf-border, var(--t-ok-bg))' : 'var(--t-tree-edge)';
   const bg          = onPath ? 'var(--t-node-path)' : n.isLeaf ? 'var(--t-tree-leaf-bg)' : 'var(--t-tree-node-bg)';
 
   const { line1, line2 } = n.isLeaf

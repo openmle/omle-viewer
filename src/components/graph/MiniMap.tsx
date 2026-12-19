@@ -4,6 +4,7 @@ import React, { useCallback, useRef } from 'react';
 import type { GNode, GEdge } from './layout.ts';
 
 interface MiniMapProps {
+  compact: boolean;
   nodes: Map<string, GNode>;
   edges: GEdge[];
   bbox: { w: number; h: number };
@@ -12,12 +13,12 @@ interface MiniMapProps {
   onNavigate: (graphX: number, graphY: number) => void;
 }
 
-const MAP_W = 160;
-const MAP_H = 100;
 const MAP_PAD = 4;
 
-export function MiniMap({ nodes, bbox, viewport, containerRef, onNavigate }: MiniMapProps) {
+export function MiniMap({ compact, nodes, bbox, viewport, containerRef, onNavigate }: MiniMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
+  const MAP_W = compact ? 80 : 160;
+  const MAP_H = compact ? 50 : 100;
 
   const scaleX = (MAP_W - MAP_PAD * 2) / Math.max(bbox.w, 1);
   const scaleY = (MAP_H - MAP_PAD * 2) / Math.max(bbox.h, 1);
@@ -53,7 +54,7 @@ export function MiniMap({ nodes, bbox, viewport, containerRef, onNavigate }: Min
   }, [mapScale, onNavigate]);
 
   return (
-    <div style={styles.container}>
+    <div style={{ ...styles.container, bottom: compact ? 6 : 12 }}>
       <svg
         ref={svgRef}
         width={MAP_W}

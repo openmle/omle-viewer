@@ -1,8 +1,9 @@
 // SVG node card renderer for the graph canvas.
 
 import React from 'react';
+import { FONT } from '../typography.ts';
 import type { GNode } from './layout.ts';
-import { DIM, typeLabel } from './layout.ts';
+import { CHAR_W, DIM, typeLabel } from './layout.ts';
 import { TreeEnsembleIconSvg, NeuralNetworkIconSvg } from '../shared/OMLEIcon.tsx';
 
 const FEATURE_ROW_H = DIM.TERMINAL_FEATURE_H;
@@ -44,7 +45,7 @@ const COLOR = {
   badgeWarn: 'var(--t-node-warn)',
   badgeBorderWarn: 'var(--t-node-warn-b)',
   shadow: 'var(--t-node-shadow)',
-  dimOpacity: 0.25,
+  dimOpacity: 'var(--t-node-dim-opacity)',
   composite: 'var(--t-node-comp)',
 } as const;
 
@@ -52,83 +53,78 @@ export function NodeCard({
   node, selected, dimmed, inferenceState, direction = 'LR',
   hovered, onHover, onLeave, onClick, onEnterComposite, onToggleCollapse,
 }: NodeCardProps) {
-  const opacity = dimmed ? COLOR.dimOpacity : 1;
-
   const borderColor = inferenceState === 'active' ? 'var(--t-accent2)'
     : inferenceState === 'done' ? 'var(--t-edge-out)'
-    : selected ? COLOR.borderSelected
-    : hovered ? 'var(--t-node-hov)'
+    : selected || hovered ? COLOR.borderSelected
     : COLOR.border;
 
-  const strokeWidth = selected ? 1.5 : 1;
-
-  if (node.kind === 'input' || node.kind === 'output') {
-    return (
-      <TerminalCard
-        node={node} selected={selected} direction={direction}
-        opacity={opacity} borderColor={borderColor} strokeWidth={strokeWidth}
-        hovered={hovered} onHover={onHover} onLeave={onLeave} onClick={onClick}
-      />
-    );
-  }
+  const strokeWidth = hovered ? (selected ? 2.5 : 2)
+    : selected ? 'var(--t-node-selected-width, 1.5)' : 1;
+  const card = { node, selected, direction, borderColor, strokeWidth };
 
   return (
-    <ModelNodeCard
-      node={node} selected={selected} opacity={opacity} direction={direction}
-      borderColor={borderColor} strokeWidth={strokeWidth}
-      inferenceState={inferenceState}
-      hovered={hovered} onHover={onHover} onLeave={onLeave} onClick={onClick}
-      onEnterComposite={onEnterComposite}
-      onToggleCollapse={onToggleCollapse}
-    />
+    <g
+      data-node={node.id}
+      data-hovered={hovered || undefined}
+      className={selected ? 'node-selected' : dimmed ? 'node-dimmed' : undefined}
+      style={{ cursor: 'pointer' }}
+      opacity={dimmed && !hovered ? COLOR.dimOpacity : 1}
+      onMouseEnter={() => onHover(node.id)}
+      onMouseLeave={onLeave}
+      onClick={onClick}
+    >
+      {node.kind === 'input' || node.kind === 'output' ? (
+        <TerminalCard {...card} />
+      ) : (
+        <ModelNodeCard
+          {...card}
+          inferenceState={inferenceState}
+          onEnterComposite={onEnterComposite}
+          onToggleCollapse={onToggleCollapse}
+        />
+      )}
+    </g>
   );
+}
+
+interface CardProps {
+  node: GNode;
+  selected: boolean;
+  direction: 'LR' | 'TB';
+  borderColor: string;
+  strokeWidth: number | string;
 }
 
 // ── Terminal card (input/output) ──────────────────────────────────────────────
 
-function TerminalCard({
-  node, selected, opacity, borderColor, strokeWidth, direction = 'LR',
-  onHover, onLeave, onClick,
-}: {
-  node: GNode; selected: boolean;
-  opacity: number; borderColor: string; strokeWidth: number;
-  direction?: 'LR' | 'TB';
-  hovered: boolean;
-  onHover: (id: string) => void; onLeave: () => void; onClick: () => void;
-}) {
+function TerminalCard({ node, selected, borderColor, strokeWidth, direction }: CardProps) {
   const { x, y, w, kind, label, portY, featureLabels, featureDtypes } = node;
   const isInput = kind === 'input';
   const bg = isInput ? COLOR.bgInput : COLOR.bgOutput;
   const headerBg = isInput ? COLOR.headerInput : COLOR.headerOutput;
   const labelColor = isInput ? COLOR.labelInput : COLOR.labelOutput;
   const termType = node.terminalType;
-  const typeText = node.featureCastLabel ?? typeLabel(termType);
-  const typeBadgeColor = node.featureCastLabel ? 'var(--t-muted)' : dtypeColor(termType?.dtype ?? '');
+  const typeText = typeLabel(termType);
+  const typeBadgeColor = dtypeColor(termType?.dtype ?? '');
 
   // Feature rows sit below the header; header height is always TERMINAL_H
   const headerH = DIM.TERMINAL_H;
   const totalH = node.h;
 
   return (
-    <g
-      data-node={node.id}
-      style={{ cursor: 'pointer' }}
-      opacity={opacity}
-      onMouseEnter={() => onHover(node.id)}
-      onMouseLeave={onLeave}
-      onClick={onClick}
-    >
+    <>
       {/* Drop shadow */}
       <rect x={x + 2} y={y + 2} width={w} height={totalH} rx={8} fill={COLOR.shadow} />
       {/* Main bg (fill only — border drawn last so header fill can't obscure it) */}
       <rect x={x} y={y} width={w} height={totalH} rx={8} fill={bg} />
       {/* Header strip */}
       <path
+        className="node-header"
         d={`M ${x+8},${y} H ${x+w-8} A 8,8,0,0,1,${x+w},${y+8} V ${y+headerH} H ${x} V ${y+8} A 8,8,0,0,1,${x+8},${y} Z`}
         fill={headerBg}
       />
       {/* Border drawn on top of all fills */}
-      <rect x={x} y={y} width={w} height={totalH} rx={8} fill="none"
+      <rect className="node-border" x={x} y={y} width={w} height={totalH} rx={8} fill="none"
         stroke={borderColor} strokeWidth={strokeWidth} />
       {/* Divider below header (only when features present) */}
       {featureLabels && featureLabels.length > 0 && (
@@ -139,23 +135,20 @@ function TerminalCard({
       {/* Direction arrow */}
       <text x={isInput ? x + 10 : x + w - 10} y={y + 10}
         textAnchor={isInput ? 'start' : 'end'}
-        fill={labelColor} fontSize={9} opacity={0.7}
+        fill={labelColor} fontSize={9} opacity="var(--t-node-arrow-opacity)"
       >{isInput ? '▶' : '◀'}</text>
 
       {/* Label */}
-      <text x={x + w / 2} y={y + 26}
-        textAnchor="middle" fill={labelColor} fontSize={11} fontFamily="monospace"
-        clipPath={`url(#clip-${node.id})`}
-      >{truncate(label, 18)}</text>
+      <text x={x + w / 2} y={y + 27}
+        textAnchor="middle" fill={labelColor} fontSize={FONT.body} fontFamily="monospace"
+      >{truncate(label, Math.floor((w - 24) / CHAR_W.name))}</text>
 
       {/* Type badge */}
       {typeText && (
-        <TypeBadge
-          x={x + w / 2} y={y + headerH - 5}
-          text={typeText}
-          anchor="middle"
-          color={typeBadgeColor}
-        />
+        <text x={x + w / 2} y={y + headerH - 10} textAnchor="middle"
+          fill={typeBadgeColor} fontSize={FONT.caption} fontFamily="monospace">
+          {truncate(typeText, Math.floor((w - 20) / CHAR_W.type))}
+        </text>
       )}
 
       {/* Feature labels */}
@@ -163,11 +156,11 @@ function TerminalCard({
         <text
           key={i}
           x={x + 10}
-          y={y + headerH + i * FEATURE_ROW_H + 10}
+          y={y + headerH + i * FEATURE_ROW_H + 12}
           fill={dtypeColor(featureDtypes?.[i] ?? '')}
-          fontSize={9}
+          fontSize={FONT.caption}
           fontFamily="monospace"
-        >{truncate(lbl, 22)}</text>
+        >{truncate(lbl, Math.floor((w - 20) / CHAR_W.type))}</text>
       ))}
 
       {/* Port circle — LR: left/right edges; TB: top/bottom edges */}
@@ -187,42 +180,24 @@ function TerminalCard({
           fill={selected ? COLOR.portCircleHover : COLOR.portCircle}
           stroke={borderColor} strokeWidth={0.5} />
       )}
-    </g>
+    </>
   );
 }
 
 // ── Model node card ───────────────────────────────────────────────────────────
 
 function ModelNodeCard({
-  node, selected, opacity, borderColor, strokeWidth, inferenceState, direction = 'LR',
-  hovered: _hovered, onHover, onLeave, onClick, onEnterComposite, onToggleCollapse,
-}: {
-  node: GNode; selected: boolean; opacity: number;
-  borderColor: string; strokeWidth: number;
-  inferenceState?: 'active' | 'done';
-  direction?: 'LR' | 'TB';
-  hovered: boolean;
-  onHover: (id: string) => void; onLeave: () => void; onClick: () => void;
-  onEnterComposite?: () => void; onToggleCollapse: () => void;
-}) {
+  node, selected, borderColor, strokeWidth, inferenceState, direction,
+  onEnterComposite, onToggleCollapse,
+}: CardProps & Pick<NodeCardProps, 'inferenceState' | 'onEnterComposite' | 'onToggleCollapse'>) {
   const { x, y, w, h, label, bodyType, icon, outPorts, isComposite, collapsed, hasErrors, hasWarnings } = node;
 
   return (
-    <g
-      data-node={node.id}
-      style={{ cursor: 'pointer' }}
-      opacity={opacity}
-      onMouseEnter={() => onHover(node.id)}
-      onMouseLeave={onLeave}
-      onClick={onClick}
-    >
-      {/* Inference: active glow / done tint */}
+    <>
+      {/* Inference: active glow */}
       {inferenceState === 'active' && (
         <rect x={x - 3} y={y - 3} width={w + 6} height={h + 6} rx={8}
           fill="none" stroke="var(--t-accent2)" strokeWidth={2} opacity={0.5} />
-      )}
-      {inferenceState === 'done' && (
-        <rect x={x} y={y} width={w} height={h} rx={6} fill="rgba(40,100,60,0.08)" />
       )}
 
       {/* Composite stacked shadow effect */}
@@ -241,15 +216,19 @@ function ModelNodeCard({
       {/* Card bg (fill only) */}
       <rect x={x} y={y} width={w} height={h} rx={6}
         fill={isComposite ? COLOR.composite : COLOR.bg} />
+      {inferenceState === 'done' && (
+        <rect x={x} y={y} width={w} height={h} rx={6} fill="var(--t-node-done)" />
+      )}
 
       {/* Header */}
       <path
+        className="node-header"
         d={`M ${x+6},${y} H ${x+w-6} A 6,6,0,0,1,${x+w},${y+6} V ${y+DIM.NODE_HEADER_H} H ${x} V ${y+6} A 6,6,0,0,1,${x+6},${y} Z`}
         fill={COLOR.headerNode}
       />
 
       {/* Border drawn on top of all fills */}
-      <rect x={x} y={y} width={w} height={h} rx={6}
+      <rect className="node-border" x={x} y={y} width={w} height={h} rx={6}
         fill="none" stroke={borderColor} strokeWidth={strokeWidth} />
 
       {/* Header divider */}
@@ -261,17 +240,17 @@ function ModelNodeCard({
         ? <NeuralNetworkIconSvg x={x + 4} y={y + 5} size={14} />
         : node.modelNode?.tree_ensemble
         ? <TreeEnsembleIconSvg x={x + 4} y={y + 5} size={14} />
-        : <text x={x + 10} y={y + 16} fontSize={11} fill="var(--t-text3)">{icon}</text>
+        : <text x={x + 6} y={y + 18} fontSize={FONT.body} fill="var(--t-text3)">{icon}</text>
       }
 
       {/* Node label */}
-      <text x={x + 26} y={y + 16}
-        fill={COLOR.labelNode} fontSize={11} fontFamily="monospace" fontWeight="500"
-      >{truncate(label, 18)}</text>
+      <text x={x + 26} y={y + 18}
+        fill={COLOR.labelNode} fontSize={FONT.body} fontFamily="monospace" fontWeight="500"
+      >{truncate(label, 20)}</text>
 
       {/* Body type badge */}
       {bodyType && (
-        <BodyBadge x={x + 26} y={y + 33} text={bodyType} />
+        <BodyBadge x={x + 26} y={y + 37} text={bodyType} />
       )}
 
       {/* Warnings/errors badge — shift left when composite icon occupies top-right */}
@@ -279,35 +258,37 @@ function ModelNodeCard({
       {!hasErrors && hasWarnings && <WarnBadge x={x + w - (isComposite ? 24 : 10)} y={y + 8} isError={false} />}
 
       {/* Output ports */}
-      {!collapsed && outPorts.map((port, i) => (
-        <g key={i}>
-          {/* Port row bg (alternate) — only in LR */}
-          {direction === 'LR' && i % 2 === 1 && (
-            <rect x={x} y={y + DIM.NODE_HEADER_H + i * DIM.NODE_PORT_H}
-              width={w} height={DIM.NODE_PORT_H} fill="rgba(255,255,255,0.015)" />
-          )}
-          {/* Port name + type — only in LR */}
-          {direction === 'LR' && <>
+      {!collapsed && direction === 'LR' && outPorts.map((port, i) => {
+        // Reserve separate space for the shape and the right-aligned name.
+        const type = typeLabel(port.type);
+        const typeChars = Math.min(type.length, 15);
+        const nameChars = Math.floor((w - 32 - typeChars * CHAR_W.type) / CHAR_W.port);
+        return (
+          <g key={i}>
+            {i % 2 === 1 && (
+              <rect x={x} y={y + DIM.NODE_HEADER_H + i * DIM.NODE_PORT_H}
+                width={w} height={DIM.NODE_PORT_H} fill="rgba(255,255,255,0.015)" />
+            )}
             <text
               x={x + w - 14}
               y={y + port.py + 4}
               textAnchor="end"
               fill="var(--t-node-dim)"
-              fontSize={10}
+              fontSize={FONT.small}
               fontFamily="monospace"
-            >{truncate(port.name, 20)}</text>
+            >{truncate(port.name, nameChars)}</text>
             {port.type && (
-              <text x={x + 8} y={y + port.py + 4} fill={dtypeColor(port.type.dtype)} fontSize={9} fontFamily="monospace">
-                {typeLabel(port.type)}
+              <text x={x + 8} y={y + port.py + 4} fill={dtypeColor(port.type.dtype)} fontSize={FONT.caption} fontFamily="monospace">
+                {truncate(type, typeChars)}
               </text>
             )}
             {/* Port circle on right edge */}
             <circle cx={x + w} cy={y + port.py} r={DIM.PORT_R}
               fill={selected ? COLOR.portCircleHover : COLOR.portCircle}
               stroke={borderColor} strokeWidth={0.5} />
-          </>}
-        </g>
-      ))}
+          </g>
+        );
+      })}
 
       {/* TB: single output port at bottom center */}
       {direction === 'TB' && (
@@ -330,7 +311,7 @@ function ModelNodeCard({
       {/* Collapse button */}
       <g
         style={{ cursor: 'pointer' }}
-        onMouseDown={e => e.stopPropagation()}
+        onPointerDown={e => e.stopPropagation()}
         onClick={e => { e.stopPropagation(); onToggleCollapse(); }}
       >
         <circle cx={x + w - 8} cy={y + DIM.NODE_HEADER_H - 8} r={6}
@@ -344,7 +325,7 @@ function ModelNodeCard({
       {isComposite && (
         <g
           style={{ cursor: 'pointer' }}
-          onMouseDown={e => e.stopPropagation()}
+          onPointerDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); onEnterComposite?.(); }}
         >
           <circle cx={x + w - 10} cy={y + 8} r={6}
@@ -353,28 +334,19 @@ function ModelNodeCard({
             textAnchor="middle" fill="var(--t-accent)" fontSize={8}>⊕</text>
         </g>
       )}
-    </g>
+    </>
   );
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function TypeBadge({ x, y, text, anchor, color = 'var(--t-muted)' }: { x: number; y: number; text: string; anchor: 'start' | 'middle' | 'end'; color?: string }) {
-  if (!text) return null;
-  return (
-    <text x={x} y={y} textAnchor={anchor} fill={color} fontSize={9} fontFamily="monospace">
-      {text}
-    </text>
-  );
-}
-
 function BodyBadge({ x, y, text }: { x: number; y: number; text: string }) {
-  const w = Math.min(text.length * 6.2 + 8, 90);
+  const w = Math.min(text.length, 18) * CHAR_W.type + 10;
   return (
     <g>
-      <rect x={x - 2} y={y - 9} width={w} height={12} rx={3}
+      <rect x={x - 2} y={y - 12} width={w} height={16} rx={3}
         fill={COLOR.badge} stroke={COLOR.badgeBorder} strokeWidth={0.5} />
-      <text x={x - 2 + w / 2} y={y} textAnchor="middle" fill="var(--t-text4)" fontSize={9} fontFamily="monospace">{truncate(text, 14)}</text>
+      <text x={x - 2 + w / 2} y={y} textAnchor="middle" fill="var(--t-text4)" fontSize={FONT.caption} fontFamily="monospace">{truncate(text, 18)}</text>
     </g>
   );
 }
@@ -401,6 +373,6 @@ function dtypeColor(dtype: string): string {
   return 'var(--t-node-dim)';
 }
 
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+function truncate(s: string, max: number) {
+  return s.length > max ? <><title>{s}</title>{s.slice(0, max - 1)}…</> : s;
 }

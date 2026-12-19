@@ -1,12 +1,18 @@
-import React, { useState } from 'react';
-import { scalarValue, tensorToData } from '@openmle/omle';
+import { FONT } from './typography.ts';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { modelFeatures } from '../modelFeatures.ts';
+import { scalarValue, tensorToData, type ValidationIssue } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { tvTensor } from './shared/tensorValue.ts';
+import { formatDuration } from './shared/formatDuration.ts';
 import type { Selection } from '../state.ts';
+import { VerificationView, VerificationIcon } from './views/VerificationView.tsx';
 import { NodeView } from './views/NodeView.tsx';
 import { InputOutputView } from './views/InputOutputView.tsx';
 import { FeatureView } from './views/FeatureView.tsx';
 import { JsonView } from './shared/JsonView.tsx';
+import { CopyButton } from './shared/CopyButton.tsx';
+import { tensorValuesJson } from '../copyJson.ts';
 
 function InspectorHeader() {
   const { state, dispatch } = useApp();
@@ -35,8 +41,8 @@ function InspectorHeader() {
 }
 
 export function Inspector() {
-  const { state } = useApp();
-  const { model, selection, validation: _validation, navHistory, navCursor } = state;
+  const { state, verification } = useApp();
+  const { model, selection, navHistory, navCursor } = state;
   const currentView = navHistory[navCursor]?.view ?? { kind: 'top_graph' };
 
   if (!model) {
@@ -102,11 +108,7 @@ export function Inspector() {
       );
     }
     const inp = model.inputs?.find(i => i.name === selection.id);
-    const features = (model.model_schema?.features ?? []).filter(f =>
-      f.source === inp?.name ||
-      (!f.source && f.name === inp?.name) ||
-      (f.range?.prefix === inp?.name),
-    );
+    const features = modelFeatures(model).filter(f => f.source === inp?.name).map(f => f.feature);
     return (
       <div style={styles.root}>
         <InspectorHeader />
@@ -161,7 +163,7 @@ export function Inspector() {
   }
 
   if (selection?.kind === 'target') {
-    const target = model.model_schema?.targets?.find(t => t.name === selection.id);
+    const target = model.targets?.find(t => t.name === selection.id);
     return (
       <div style={styles.root}>
         <InspectorHeader />
@@ -174,16 +176,18 @@ export function Inspector() {
   }
 
   if (selection?.kind === 'feature') {
-    const feat = selection.index !== undefined
-      ? model.model_schema?.features?.[selection.index]
-      : model.model_schema?.features?.find((f, i) => (f.name ?? String(i)) === selection.id);
+    const all = modelFeatures(model);
+    const entry = selection.index !== undefined
+      ? all[selection.index]
+      : all.find((f, i) => (f.feature.name ?? String(i)) === selection.id);
+    const feat = entry?.feature;
     // When a range feature is selected via an expanded column name, pass displayName
     const displayName = feat?.range && selection.id !== feat.name ? selection.id : undefined;
     return (
       <div style={styles.root}>
         <InspectorHeader />
         {feat
-          ? <FeatureView feature={feat} displayName={displayName} />
+          ? <FeatureView feature={feat} source={entry?.source} displayName={displayName} />
           : <div style={styles.content}><div style={styles.notFound}>Feature not found</div></div>
         }
       </div>
@@ -213,7 +217,9 @@ export function Inspector() {
     return (
       <div style={styles.root}>
         <InspectorHeader />
-        <ViewShell icon="▦" title={entry.id} mono badge={(() => { const shape = t?.type?.shape ?? s?.type?.shape; return shape && shape.length > 0 ? `${shape.length}D` : undefined; })()}>
+        <ViewShell icon="▦" title={entry.id} mono
+          action={<CopyButton label="Copy tensor values" disabled={!t && !s} getText={() => tensorValuesJson(t, s)} />}
+          badge={(() => { const shape = t?.type?.shape ?? s?.type?.shape; return shape && shape.length > 0 ? `${shape.length}D` : undefined; })()}>
           <Section label="Tensor">
             {t && (
               <>
@@ -247,30 +253,30 @@ export function Inspector() {
     const vc = model.verification?.cases?.[idx];
     if (!vc) return <div style={styles.root}><div style={styles.panelTitle}>Inspector</div><div style={styles.empty}>Case not found</div></div>;
     const tol = model.verification?.tolerance;
+    const tensors = model.tensor_entries ?? [];
+    const result = verification.results[idx];
     return (
       <div style={styles.root}>
         <InspectorHeader />
-        <ViewShell icon="✓" title={vc.description ?? `Case ${idx}`}>
+        <ViewShell key={idx} icon={<VerificationIcon result={result} />} title={vc.description || `Case ${idx + 1}`}
+          badge={result?.durationMs != null ? formatDuration(result.durationMs) : undefined}>
           {tol && (
             <Section label="Tolerance">
               {tol.atol != null && <Row k="atol" v={String(scalarValue(tol.atol) ?? '—')} mono />}
               {tol.rtol != null && <Row k="rtol" v={String(scalarValue(tol.rtol) ?? '—')} mono />}
             </Section>
           )}
-          {(vc.inputs?.length ?? 0) > 0 && (
-            <Section label={`Inputs (${vc.inputs!.length})`}>
-              {vc.inputs!.map((ref, i) => (
-                <TensorRefRow key={i} ref_={ref} tensors={model.tensor_entries ?? []} />
-              ))}
+          {!!vc.inputs?.length && (
+            <Section label={`Inputs (${vc.inputs.length})`}>
+              {vc.inputs.map((ref, i) => <TensorRefRow key={i} ref_={ref} tensors={tensors} />)}
             </Section>
           )}
-          {(vc.expected_outputs?.length ?? 0) > 0 && (
-            <Section label={`Expected Outputs (${vc.expected_outputs!.length})`}>
-              {vc.expected_outputs!.map((ref, i) => (
-                <TensorRefRow key={i} ref_={ref} tensors={model.tensor_entries ?? []} />
-              ))}
+          {!!vc.expected_outputs?.length && (
+            <Section label={`Expected Outputs (${vc.expected_outputs.length})`}>
+              {vc.expected_outputs.map((ref, i) => <TensorRefRow key={i} ref_={ref} tensors={tensors} />)}
             </Section>
           )}
+          <VerificationView index={idx} />
         </ViewShell>
       </div>
     );
@@ -333,17 +339,37 @@ export function Inspector() {
 
 // ── Shared view shell ─────────────────────────────────────────────────────────
 
-function ViewShell({ icon, title, mono = false, badge, children }: {
+function ViewShell({ icon, title, mono = false, badge, action, children }: {
+  action?: React.ReactNode;
   icon: React.ReactNode; title: string; mono?: boolean; badge?: string; children: React.ReactNode;
 }) {
+  const { state: { selection } } = useApp();
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = body.current;
+    if (!box || !selection?.section) return;
+    const target = box.querySelector<HTMLElement>(`[data-inspector-section="${selection.section}"]`);
+    if (!target) return;
+    const details = target.closest('details');
+    if (details) details.open = true;
+    if (selection.kind === 'verification') {
+      const comparison = target.querySelector('details');
+      if (comparison) comparison.open = true;
+    }
+    // Scroll only the Inspector, even inside an embedded notebook.
+    target.focus({ preventScroll: true });
+    box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+  }, [selection]);
+
   return (
     <div style={styles.viewShell}>
       <div style={styles.viewHeader}>
         <span style={styles.viewHeaderIcon}>{icon}</span>
         <span style={{ ...styles.viewHeaderTitle, ...(mono ? styles.mono : {}) }}>{title}</span>
         {badge && <span style={styles.viewHeaderBadge}>{badge}</span>}
+        {action}
       </div>
-      <div style={styles.viewBody}>{children}</div>
+      <div ref={body} style={styles.viewBody}>{children}</div>
     </div>
   );
 }
@@ -395,16 +421,32 @@ function ModelSummaryBody() {
         </Section>
       )}
       {validation && (
-        <Section label="Validation">
-          <div style={validation.valid ? styles.valid : styles.invalid}>
-            {validation.valid ? '✓ Valid' : `✗ ${validation.errors.length} error(s)`}
-          </div>
-          {validation.warnings.length > 0 && (
-            <div style={styles.warn}>{validation.warnings.length} warning(s)</div>
-          )}
+        <Section label="Validation" anchor="validation">
+          {validation.valid && <div style={styles.valid}>✓ Valid</div>}
+          <ValidationIssues issues={validation.errors} />
+          <ValidationIssues issues={validation.warnings} />
         </Section>
       )}
+      <VerificationView />
     </div>
+  );
+}
+
+function ValidationIssues({ issues }: { issues: ValidationIssue[] }) {
+  if (!issues.length) return null;
+  const severity = issues[0].severity;
+  return (
+    <details>
+      <summary style={severity === 'error' ? styles.invalid : styles.warn}>
+        {issues.length} {severity}{issues.length === 1 ? '' : 's'}
+      </summary>
+      {issues.map(({ path, message }, i) => (
+        <div key={i} style={styles.issue} data-inspector-section={`${severity}-${i}`} tabIndex={-1}>
+          <code style={styles.issuePath}>{path}</code>
+          {message}
+        </div>
+      ))}
+    </details>
   );
 }
 
@@ -530,9 +572,9 @@ function findNodeAtPath(
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+function Section({ label, anchor, children }: { label: string; anchor?: string; children: React.ReactNode }) {
   return (
-    <div style={styles.card}>
+    <div style={styles.card} data-inspector-section={anchor} tabIndex={anchor ? -1 : undefined}>
       <div style={styles.cardLabel}>{label}</div>
       {children}
     </div>
@@ -543,7 +585,7 @@ function Row({ k, v, mono = false }: { k: string; v: string; mono?: boolean }) {
   return (
     <div style={styles.row}>
       <span style={styles.rowKey}>{k}</span>
-      <span style={{ ...styles.rowVal, ...(mono ? styles.mono : {}) }}>{v}</span>
+      <span title={v} style={{ ...styles.rowVal, ...(mono ? styles.mono : {}) }}>{v}</span>
     </div>
   );
 }
@@ -585,8 +627,8 @@ function findTensorUsages(model: import('@openmle/omle').OMLEModel, tensorId: st
   model.verification?.cases?.forEach((c, i) => {
     const inIn = c.inputs?.some(r => r.id === tensorId);
     const inOut = c.expected_outputs?.some(r => r.id === tensorId);
-    if (inIn) usages.push({ kind: 'verification', index: i, label: c.description ?? `Case ${i}`, role: 'input' });
-    if (inOut) usages.push({ kind: 'verification', index: i, label: c.description ?? `Case ${i}`, role: 'expected output' });
+    if (inIn) usages.push({ kind: 'verification', index: i, label: c.description ?? `Case ${i + 1}`, role: 'input' });
+    if (inOut) usages.push({ kind: 'verification', index: i, label: c.description ?? `Case ${i + 1}`, role: 'expected output' });
   });
 
   model.warmup?.cases?.forEach((c, i) => {
@@ -608,7 +650,7 @@ function findTensorUsages(model: import('@openmle/omle').OMLEModel, tensorId: st
 }
 
 function UsedBySection({ tensorId }: { tensorId: string }) {
-  const { state, dispatch } = useApp();
+  const { state, dispatch, verification } = useApp();
   const { model } = state;
   if (!model) return null;
   const usages = findTensorUsages(model, tensorId);
@@ -621,15 +663,14 @@ function UsedBySection({ tensorId }: { tensorId: string }) {
       dispatch({ type: 'SET_SELECTION', selection: { kind: u.kind, id: String(u.index), index: u.index } });
   };
 
-  const icon: Record<TensorUsage['kind'], string> = {
-    verification: '✓', warmup: '⚡', sample_input: '▶', node: '⚙',
-  };
+  const icon = { warmup: '⚡', sample_input: '▶', node: '⚙' };
 
   return (
     <Section label={`References (${usages.length})`}>
       {usages.map((u, i) => (
         <button key={i} style={styles.usageRow} onClick={() => go(u)}>
-          <span style={styles.usageIcon}>{icon[u.kind]}</span>
+          <span style={styles.usageIcon}>{u.kind === 'verification'
+            ? <VerificationIcon result={verification.results[u.index]} /> : icon[u.kind]}</span>
           <span style={styles.usageLabel}>{u.label}</span>
           {'role' in u && <span style={styles.usageRole}>{u.role}</span>}
         </button>
@@ -680,15 +721,15 @@ function TargetView({ target }: { target: import('@openmle/omle').Target }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 20px 10px', borderBottom: '1px solid var(--t-border)', flexShrink: 0 }}>
-        <span style={{ fontSize: 14, color: 'var(--t-text3)' }}>◎</span>
-        <span style={{ fontFamily: 'monospace', fontSize: 14, color: 'var(--t-text)' }}>{target.name}</span>
+        <span style={{ fontSize: FONT.title, color: 'var(--t-text3)' }}>◎</span>
+        <span style={{ fontFamily: 'monospace', fontSize: FONT.title, color: 'var(--t-text)' }}>{target.name}</span>
         {target.type?.shape && target.type.shape.length > 0 && (
-          <span style={{ fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', fontFamily: 'monospace' }}>
+          <span style={{ fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', fontFamily: 'monospace' }}>
             {target.type.shape.length}D
           </span>
         )}
         {target.kind && target.kind !== 'TARGET_KIND_UNSPECIFIED' && (
-          <span style={{ fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)' }}>
+          <span style={{ fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)' }}>
             {target.kind}
           </span>
         )}
@@ -713,7 +754,7 @@ function TargetView({ target }: { target: import('@openmle/omle').Target }) {
           <Section label={`Class labels (${target.class_labels.length})`}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
               {target.class_labels.map((lbl, i) => (
-                <span key={i} style={{ background: 'var(--t-bg)', border: '1px solid var(--t-frame)', borderRadius: 4, padding: '2px 8px', fontFamily: 'monospace', fontSize: 11, color: 'var(--t-text2)' }}>
+                <span key={i} style={{ background: 'var(--t-bg)', border: '1px solid var(--t-frame)', borderRadius: 4, padding: '2px 8px', fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)' }}>
                   {String(lbl?.string_value ?? lbl?.double_value ?? lbl?.float_value ?? lbl?.int_value ?? '?')}
                 </span>
               ))}
@@ -736,7 +777,7 @@ const styles: Record<string, React.CSSProperties> = {
   panelTitle: {
     display: 'flex', alignItems: 'center',
     padding: '10px 14px 8px',
-    fontSize: 11,
+    fontSize: FONT.small,
     fontWeight: 700,
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
@@ -753,47 +794,49 @@ const styles: Record<string, React.CSSProperties> = {
   viewShell: { display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' },
   viewHeader: { display: 'flex', alignItems: 'center', gap: 8, padding: '14px 20px 10px', borderBottom: '1px solid var(--t-border)', flexShrink: 0 },
   viewHeaderIcon: { fontSize: 14, color: 'var(--t-text3)', flexShrink: 0 },
-  viewHeaderTitle: { fontSize: 14, fontWeight: 700, color: 'var(--t-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
-  viewHeaderBadge: { fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', fontFamily: 'monospace', flexShrink: 0 },
+  viewHeaderTitle: { fontSize: FONT.title, fontWeight: 700, color: 'var(--t-text)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
+  viewHeaderBadge: { fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', fontFamily: 'monospace', flexShrink: 0 },
   viewBody: { flex: 1, overflowY: 'auto', padding: '16px 20px', borderTop: '1px solid var(--t-border)' },
   tabBar: { display: 'flex', gap: 2, padding: '6px 16px 0', flexShrink: 0 },
-  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', cursor: 'pointer', color: 'var(--t-text4)', fontSize: 12, padding: '4px 10px 4px', fontWeight: 500 },
+  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', cursor: 'pointer', color: 'var(--t-text4)', fontSize: FONT.small, padding: '4px 10px 4px', fontWeight: 500 },
   tabActive: { color: 'var(--t-accent2)', borderBottom: '2px solid var(--t-accent)' },
   content: { flex: 1, overflowY: 'auto', padding: '10px 14px', borderTop: '1px solid var(--t-border)' },
-  empty: { padding: 14, color: 'var(--t-muted)', fontSize: 12 },
-  notFound: { color: 'var(--t-muted)', fontSize: 12, padding: 14 },
+  empty: { padding: 14, color: 'var(--t-muted)', fontSize: FONT.body },
+  notFound: { color: 'var(--t-muted)', fontSize: FONT.body, padding: 14 },
   card: { background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8, padding: '12px 14px', marginBottom: 12 },
-  cardLabel: { fontSize: 11, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
-  row: { display: 'flex', gap: 8, marginBottom: 4, fontSize: 12 },
-  rowKey: { color: 'var(--t-text4)', width: 64, flexShrink: 0, fontSize: 11 },
+  cardLabel: { fontSize: FONT.small, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
+  row: { display: 'flex', gap: 8, marginBottom: 4, fontSize: FONT.body },
+  rowKey: { color: 'var(--t-text4)', width: 64, flexShrink: 0, fontSize: FONT.small },
   rowVal: { color: 'var(--t-text2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  mono: { fontFamily: 'monospace', fontSize: 11 },
-  valid: { color: 'var(--t-ok)', fontSize: 12, fontWeight: 600 },
-  invalid: { color: 'var(--t-err)', fontSize: 12, fontWeight: 600 },
-  warn: { color: 'var(--t-warn)', fontSize: 11, marginTop: 4 },
+  mono: { fontFamily: 'monospace', fontSize: FONT.body },
+  valid: { color: 'var(--t-ok)', fontSize: FONT.body, fontWeight: 600 },
+  invalid: { color: 'var(--t-err)', fontSize: FONT.body, fontWeight: 600, cursor: 'pointer' },
+  warn: { color: 'var(--t-warn)', fontSize: FONT.body, fontWeight: 600, cursor: 'pointer', marginTop: 6 },
+  issue: { borderTop: '1px solid var(--t-line)', marginTop: 8, paddingTop: 8, overflowWrap: 'anywhere', lineHeight: 1.5, color: 'var(--t-text2)' },
+  issuePath: { display: 'block', fontSize: FONT.small, color: 'var(--t-accent)' },
   importList: { display: 'flex', flexDirection: 'column', gap: 4 },
-  importRow: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 },
-  importKind: { fontFamily: 'monospace', fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', flexShrink: 0 },
+  importRow: { display: 'flex', alignItems: 'center', gap: 6, fontSize: FONT.body },
+  importKind: { fontFamily: 'monospace', fontSize: FONT.caption, padding: '1px 5px', borderRadius: 4, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', flexShrink: 0 },
   importNs: { fontFamily: 'monospace', color: 'var(--t-text2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  importVer: { color: 'var(--t-muted)', fontSize: 10, flexShrink: 0 },
+  importVer: { color: 'var(--t-muted)', fontSize: FONT.caption, flexShrink: 0 },
   usageRow: {
     display: 'flex', alignItems: 'center', gap: 6, width: '100%',
     background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' as const,
-    padding: '4px 2px', borderRadius: 4, fontSize: 12, color: 'var(--t-text2)',
+    padding: '4px 2px', borderRadius: 4, fontSize: FONT.body, color: 'var(--t-text2)',
   },
-  usageIcon: { fontSize: 11, color: 'var(--t-text4)', flexShrink: 0, width: 14, textAlign: 'center' as const },
-  usageLabel: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, fontFamily: 'monospace', fontSize: 11, color: 'var(--t-accent)' },
-  usageRole: { fontSize: 10, color: 'var(--t-muted)', flexShrink: 0 },
+  usageIcon: { fontSize: FONT.small, color: 'var(--t-text4)', flexShrink: 0, width: 14, textAlign: 'center' as const },
+  usageLabel: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-accent)' },
+  usageRole: { fontSize: FONT.caption, color: 'var(--t-muted)', flexShrink: 0 },
   tensorRefRow: { marginBottom: 6, paddingBottom: 6, borderBottom: '1px solid var(--t-frame)' },
   tensorRefLink: {
     display: 'flex', alignItems: 'center', gap: 5, width: '100%',
     background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' as const,
-    fontFamily: 'monospace', fontSize: 11, color: 'var(--t-accent)', marginBottom: 3, padding: 0,
+    fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-accent)', marginBottom: 3, padding: 0,
   },
-  tensorRefLinkIcon: { color: 'var(--t-text4)', fontSize: 10, flexShrink: 0 },
+  tensorRefLinkIcon: { color: 'var(--t-text4)', fontSize: FONT.caption, flexShrink: 0 },
   tensorRefMeta: { display: 'flex', alignItems: 'center', gap: 6 },
-  tensorRefChip: { fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', fontFamily: 'monospace', flexShrink: 0 },
-  tensorRefShape: { fontSize: 11, fontFamily: 'monospace', color: 'var(--t-text3)' },
-  tensorRefCount: { fontSize: 10, color: 'var(--t-muted)' },
-  tensorRefMissing: { fontSize: 10, color: 'var(--t-err)', fontStyle: 'italic' },
+  tensorRefChip: { fontSize: FONT.caption, padding: '1px 5px', borderRadius: 4, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', fontFamily: 'monospace', flexShrink: 0 },
+  tensorRefShape: { fontSize: FONT.body, fontFamily: 'monospace', color: 'var(--t-text3)' },
+  tensorRefCount: { fontSize: FONT.caption, color: 'var(--t-muted)' },
+  tensorRefMissing: { fontSize: FONT.caption, color: 'var(--t-err)', fontStyle: 'italic' },
 };

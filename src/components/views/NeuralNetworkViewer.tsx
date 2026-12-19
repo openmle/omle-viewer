@@ -4,6 +4,8 @@
 import React, { useState } from 'react';
 import type { NeuralNetwork, DenseLayer, OMLEModel } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
+import { useTheme } from '../../ThemeContext.tsx';
+import { darkHeatColor, lightHeatColor } from '../shared/heatColor.ts';
 import { tvTensor } from '../shared/tensorValue.ts';
 
 interface Props {
@@ -25,13 +27,6 @@ function fmt(v: number): string {
   if (v === 0) return '0';
   if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(3);
   return v.toPrecision(4).replace(/\.?0+$/, '');
-}
-
-function heatColor(t: number): string {
-  const r = Math.round(t < 0.5 ? 180 * (2 * t) : 180 + 75 * (2 * t - 1));
-  const g = Math.round(t < 0.5 ? 180 * (2 * t) : 255 - 75 * (2 * t - 1));
-  const b = Math.round(t < 0.5 ? 255 - 75 * (2 * t) : 255 * (1 - (2 * t - 1)));
-  return `rgb(${r},${g},${b})`;
 }
 
 function resolveWeights(model: OMLEModel | null | undefined, layer: DenseLayer): { data: number[]; outW: number; inW: number } | null {
@@ -73,6 +68,8 @@ function truncate(s: string, n: number): string {
 
 export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
+  const { theme } = useTheme();
+  const heatColor = theme === 'dark' ? darkHeatColor : lightHeatColor;
   const { model } = state;
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -291,10 +288,10 @@ const s: Record<string, React.CSSProperties> = {
   legendLabel: { fontSize: 10, color: 'var(--t-text4)', fontFamily: 'monospace', whiteSpace: 'nowrap' },
   legendGrad:  {
     width: 48, height: 10, borderRadius: 2, flexShrink: 0,
-    background: 'linear-gradient(to right, rgb(0,0,255), rgb(180,180,180))',
+    background: 'linear-gradient(to right, var(--t-heat-low, rgb(0,0,255)), var(--t-heat-mid, rgb(180,180,180)))',
   },
   legendGrad2: {
     width: 48, height: 10, borderRadius: 2, flexShrink: 0,
-    background: 'linear-gradient(to right, rgb(180,180,180), rgb(255,105,105))',
+    background: 'linear-gradient(to right, var(--t-heat-mid, rgb(180,180,180)), var(--t-heat-high, rgb(255,105,105)))',
   },
 };

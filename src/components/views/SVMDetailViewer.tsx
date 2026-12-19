@@ -4,6 +4,8 @@
 import React from 'react';
 import type { SVM } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
+import { useTheme } from '../../ThemeContext.tsx';
+import { darkHeatColor, lightHeatColor } from '../shared/heatColor.ts';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
@@ -22,14 +24,6 @@ function fmt(v: number): string {
   return v.toPrecision(4).replace(/\.?0+$/, '');
 }
 
-function heatColor(t: number): string {
-  // t in [0,1]: 0 = blue, 0.5 = white, 1 = red
-  const r = Math.round(t < 0.5 ? 180 * (2 * t) : 180 + 75 * (2 * t - 1));
-  const g = Math.round(t < 0.5 ? 180 * (2 * t) : 255 - 75 * (2 * t - 1));
-  const b = Math.round(t < 0.5 ? 255 - 75 * (2 * t) : 255 * (1 - (2 * t - 1)));
-  return `rgb(${r},${g},${b})`;
-}
-
 function colMinMax(data: number[], nRows: number, nCols: number): { min: number; max: number }[] {
   return Array.from({ length: nCols }, (_, ci) => {
     let mn = Infinity, mx = -Infinity;
@@ -44,11 +38,16 @@ function colMinMax(data: number[], nRows: number, nCols: number): { min: number;
 
 export function SVMDetailViewer({ nodeName: _nodeName, svm, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
+  const { theme } = useTheme();
+  const heatColor = theme === 'dark' ? darkHeatColor : lightHeatColor;
   const { model } = state;
 
   const variant = svm.linear ? 'Linear' : svm.kernel ? 'Kernel' : 'Unknown';
   const kernelType = svm.kernel?.kernel_type ?? '—';
-  const strategy = svm.multiclass_strategy ?? '—';
+  // A multiclass SVM's decomposition follows from its layout: a kernel SVM
+  // with n_support is one-vs-one (libsvm's layout), otherwise one-vs-rest.
+  const strategy = svm.task_type !== 'MULTICLASS' ? '—'
+    : (svm.kernel?.n_support?.length ?? 0) > 2 ? 'one-vs-one' : 'one-vs-rest';
   const postTransform = svm.post_transform ?? '—';
 
   // ── Linear SVM ───────────────────────────────────────────────────────────────
@@ -137,8 +136,7 @@ export function SVMDetailViewer({ nodeName: _nodeName, svm, featureNames = [], f
                         ? (c - range.min) / (range.max - range.min)
                         : 0.5;
                       const bg = heatColor(t);
-                      // use dark text for mid-range cells, white/dark based on lightness
-                      const textColor = t > 0.35 && t < 0.65 ? '#111' : t < 0.35 ? '#fff' : '#111';
+                      const textColor = theme === 'dark' ? 'var(--t-text)' : t < 0.35 ? '#fff' : '#111';
                       return (
                         <td key={ci} style={{ ...s.td, ...s.colVal, background: bg, color: textColor }}>
                           {fmt(c)}
@@ -197,7 +195,7 @@ export function SVMDetailViewer({ nodeName: _nodeName, svm, featureNames = [], f
                   const pct = totalSV > 0 ? count / totalSV : 0;
                   const hue = Math.round((ci / Math.max(nSupport.length, 1)) * 300);
                   return (
-                    <div key={ci} style={{ ...s.svSegment, width: `${pct * 100}%`, background: `hsl(${hue},55%,55%)` }}>
+                    <div key={ci} style={{ ...s.svSegment, width: `${pct * 100}%`, background: `hsl(${hue},55%,var(--t-series-lightness, 55%))` }}>
                       {pct > 0.08 && <span style={s.svLabel}>c{ci}: {count}</span>}
                     </div>
                   );
@@ -208,7 +206,7 @@ export function SVMDetailViewer({ nodeName: _nodeName, svm, featureNames = [], f
                   const hue = Math.round((ci / Math.max(nSupport.length, 1)) * 300);
                   return (
                     <div key={ci} style={s.svLegendItem}>
-                      <div style={{ ...s.svDot, background: `hsl(${hue},55%,55%)` }} />
+                      <div style={{ ...s.svDot, background: `hsl(${hue},55%,var(--t-series-lightness, 55%))` }} />
                       <span>c{ci}: {count} SVs ({totalSV > 0 ? Math.round(count / totalSV * 100) : 0}%)</span>
                     </div>
                   );
@@ -293,7 +291,7 @@ const s: Record<string, React.CSSProperties> = {
 
   svBar: { display: 'flex', height: 24, borderRadius: 4, overflow: 'hidden', border: '1px solid var(--t-border)' },
   svSegment: { display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'width 0.2s', overflow: 'hidden', minWidth: 0 },
-  svLabel: { fontSize: 9, color: '#fff', fontWeight: 600, whiteSpace: 'nowrap', textShadow: '0 1px 2px rgba(0,0,0,0.4)' },
+  svLabel: { fontSize: 9, color: 'var(--t-on-accent)', fontWeight: 600, whiteSpace: 'nowrap', textShadow: '0 1px 2px rgba(0,0,0,0.4)' },
   svLegend: { display: 'flex', flexWrap: 'wrap', gap: 10 },
   svLegendItem: { display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, color: 'var(--t-text3)', fontFamily: 'monospace' },
   svDot: { width: 8, height: 8, borderRadius: '50%', flexShrink: 0 },

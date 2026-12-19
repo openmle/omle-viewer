@@ -1,9 +1,13 @@
 // Main graph canvas: pan/zoom SVG with node cards, edges, mini-map, scope view, inference playback.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FONT } from '../typography.ts';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { modelFeatures } from '../../modelFeatures.ts';
 import { useApp } from '../../App.tsx';
+import type { Selection } from '../../state.ts';
+import { ignoreShortcut, shortcuts, type Shortcut } from '../shortcuts.ts';
 import {
-  buildGraphData, computeLineage,
+  buildGraphData, computeLineage, DIM, graphView,
   type GNode,
 } from './layout.ts';
 import { resolveScopedSteps } from './scopedSteps.ts';
@@ -16,8 +20,16 @@ import { useIsNarrow } from '../../useIsNarrow.ts';
 
 interface ViewState { tx: number; ty: number; scale: number }
 
+function zoomAround(view: ViewState, x: number, y: number, factor: number | 'actual'): ViewState {
+  // Very large models can already be below the manual zoom floor after fitting.
+  const minScale = Math.min(0.06, view.scale);
+  const scale = factor === 'actual' ? 1 : Math.min(4, Math.max(minScale, view.scale * factor));
+  const ratio = scale / view.scale;
+  return { scale, tx: x - (x - view.tx) * ratio, ty: y - (y - view.ty) * ratio };
+}
+
 // Active pan drag
-interface PanDrag { startX: number; startY: number; startTx: number; startTy: number }
+interface PanDrag { startX: number; startY: number; startTx: number; startTy: number; moved: boolean }
 
 // Active node drag
 interface NodeDrag {
@@ -27,7 +39,13 @@ interface NodeDrag {
   moved: boolean;
 }
 
-export function GraphCanvas() {
+interface GraphCanvasProps {
+  interactive: boolean;
+  maximized: boolean;
+  focusRequest: Selection | null;
+}
+
+export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanvasProps) {
   const { state, dispatch } = useApp();
   const isNarrow = useIsNarrow();
   const { model, validation, selection, inferenceSteps, inferenceStepIdx, navHistory, navCursor } = state;
@@ -113,19 +131,14 @@ export function GraphCanvas() {
   // Derive graph-node id from selection
   const featureSourceInputId = (() => {
     if (selection?.kind !== 'feature' || !model) return null;
-    const feat = selection.index !== undefined
-      ? model.model_schema?.features?.[selection.index]
-      : model.model_schema?.features?.find((f, i) => (f.name ?? String(i)) === selection.id);
-    if (!feat) return null;
-    const inputNames = new Set((model.inputs ?? []).map(i => i.name));
-    if (feat.source && inputNames.has(feat.source)) return `input:${feat.source}`;
-    if (!feat.source && feat.name && inputNames.has(feat.name)) return `input:${feat.name}`;
-    if (feat.range?.prefix && inputNames.has(feat.range.prefix)) return `input:${feat.range.prefix}`;
-    if ((model.inputs?.length ?? 0) === 1) return `input:${model.inputs![0].name}`;
-    return null;
+    const all = modelFeatures(model);
+    const entry = selection.index !== undefined
+      ? all[selection.index]
+      : all.find((f, i) => (f.feature.name ?? String(i)) === selection.id);
+    return entry ? `input:${entry.source}` : null;
   })();
 
-  const selectedNodeId = !selection ? null
+  const selectedNodeId = !selection || (selection.compositePath ?? []).join('\0') !== compositeKey ? null
     : selection.kind === 'node' ? `node:${selection.id}`
     : selection.kind === 'input' ? `input:${selection.id}`
     : selection.kind === 'output' ? `output:${selection.id}`
@@ -246,16 +259,62 @@ export function GraphCanvas() {
     return s;
   }, [activeNodeId, graphData]);
 
-  // Auto-fit only when the graph content changes (not detail-page navigation)
-  useEffect(() => {
+  const handleFitView = useCallback(() => {
     if (!graphData || !containerRef.current) return;
-    const { w, h } = graphData.bbox;
-    const cw = containerRef.current.clientWidth;
-    const ch = containerRef.current.clientHeight;
-    const scale = Math.min(1, Math.min((cw - 80) / Math.max(w, 1), (ch - 80) / Math.max(h, 1)));
-    setView({ tx: (cw - w * scale) / 2, ty: (ch - h * scale) / 2, scale });
+    const { clientWidth, clientHeight } = containerRef.current;
+    setView(graphView(graphData.bbox, clientWidth, clientHeight));
+  }, [graphData]);
+
+  // Fit before paint on graph changes. Collapsing a card also rebuilds
+  // graphData, but should preserve the user's pan and zoom.
+  useLayoutEffect(() => {
+    handleFitView();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, compositeKey, direction]);
+  }, [model, compositeKey, direction, maximized]);
+
+  const selectedNode = selectedNodeId ? displayNodes.get(selectedNodeId) : undefined;
+  const zoomToSelection = useCallback(() => {
+    if (!selectedNode || !containerRef.current) return;
+    const { clientWidth, clientHeight } = containerRef.current;
+    const { x, y, w, h } = selectedNode;
+    // Keep long feature lists readable by starting at their header.
+    const scale = Math.min(1.25, Math.max(1, clientWidth - 32) / w);
+    setView({
+      scale,
+      tx: (clientWidth - w * scale) / 2 - x * scale,
+      ty: Math.max(16, (clientHeight - h * scale) / 2) - y * scale,
+    });
+  }, [selectedNode]);
+
+  useLayoutEffect(() => {
+    if (!focusRequest || focusRequest !== selection) return;
+    setIsPlaying(false);
+    setShowScope(false);
+    zoomToSelection();
+  // Only a new search result should move the camera, never an ordinary selection or drag.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest]);
+
+  // After a manual pan or zoom, an outline selection can be off-screen.
+  useEffect(() => {
+    if (!selectedNodeId || activeStep || !containerRef.current) return;
+    const node = displayNodes.get(selectedNodeId);
+    if (!node) return;
+    const { clientWidth, clientHeight } = containerRef.current;
+    setView(v => {
+      const x = node.x * v.scale + v.tx;
+      const y = node.y * v.scale + v.ty;
+      const w = node.w * v.scale;
+      const h = node.h * v.scale;
+      if (x >= 0 && x + w <= clientWidth && y >= 0 && y + Math.min(h, DIM.NODE_HEADER_H * v.scale) <= clientHeight) return v;
+      return {
+        ...v,
+        tx: (clientWidth - w) / 2 - node.x * v.scale,
+        ty: Math.max(16, (clientHeight - h) / 2) - node.y * v.scale,
+      };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNodeId]);
 
   // ── Input handlers ──────────────────────────────────────────────────────────
 
@@ -266,23 +325,19 @@ export function GraphCanvas() {
       e.preventDefault();
       const delta = e.ctrlKey ? e.deltaY * 0.01 : e.deltaY * 0.001;
       const factor = Math.exp(-delta);
-      setView(v => {
-        const rect = el.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const newScale = Math.max(0.06, Math.min(4, v.scale * factor));
-        const sf = newScale / v.scale;
-        return { scale: newScale, tx: mx - sf * (mx - v.tx), ty: my - sf * (my - v.ty) };
-      });
+      const rect = el.getBoundingClientRect();
+      setView(v => zoomAround(v, e.clientX - rect.left, e.clientY - rect.top, factor));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const handleMouseDown = useCallback((e: React.MouseEvent<SVGSVGElement>) => {
-    // Check if mousedown landed on a node (or inside one)
+  const handlePointerDown = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
+    if (!e.isPrimary) return;
+    e.currentTarget.focus({ preventScroll: true });
+    // On touch screens a swipe anywhere pans the graph.
     const nodeEl = (e.target as Element).closest('[data-node]') as Element | null;
-    if (nodeEl) {
+    if (nodeEl && e.pointerType !== 'touch') {
       const nodeId = nodeEl.getAttribute('data-node');
       if (!nodeId) return;
       const node = displayNodes.get(nodeId);
@@ -300,11 +355,12 @@ export function GraphCanvas() {
     }
     // Background pan
     const v = viewRef.current;
-    panDrag.current = { startX: e.clientX, startY: e.clientY, startTx: v.tx, startTy: v.ty };
+    panDrag.current = { startX: e.clientX, startY: e.clientY, startTx: v.tx, startTy: v.ty, moved: false };
     e.preventDefault();
   }, [displayNodes]);
 
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (!e.isPrimary) return;
     if (nodeDrag.current) {
       const d = nodeDrag.current;
       const scale = viewRef.current.scale;
@@ -324,12 +380,14 @@ export function GraphCanvas() {
     }
     if (panDrag.current) {
       const d = panDrag.current;
+      if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= 3) return;
+      d.moved = true;
       setView(v => ({ ...v, tx: d.startTx + (e.clientX - d.startX), ty: d.startTy + (e.clientY - d.startY) }));
     }
   }, []);
 
-  const handleMouseUp = useCallback(() => {
-    if (nodeDrag.current?.moved) {
+  const handlePointerUp = useCallback(() => {
+    if (nodeDrag.current?.moved || panDrag.current?.moved) {
       justDragged.current = true;
       // Clear on next tick so the click event (which fires after mouseup) can check it
       setTimeout(() => { justDragged.current = false; }, 0);
@@ -339,6 +397,12 @@ export function GraphCanvas() {
   }, []);
 
   // ── Node interaction ────────────────────────────────────────────────────────
+
+  const clearSelection = useCallback(() => {
+    if (selection && selection.kind !== 'overview') {
+      dispatch({ type: 'SET_SELECTION', selection: null });
+    }
+  }, [selection, dispatch]);
 
   const handleNodeClick = useCallback((node: GNode) => {
     if (justDragged.current) return;
@@ -409,21 +473,58 @@ export function GraphCanvas() {
     });
   }, []);
 
-  const handleFitView = useCallback(() => {
-    if (!graphData || !containerRef.current) return;
-    const { w, h } = graphData.bbox;
-    const cw = containerRef.current.clientWidth;
-    const ch = containerRef.current.clientHeight;
-    const scale = Math.min(1, Math.min((cw - 80) / Math.max(w, 1), (ch - 80) / Math.max(h, 1)));
-    setView({ tx: (cw - w * scale) / 2, ty: (ch - h * scale) / 2, scale });
-  }, [graphData]);
-
   const handleMiniMapNavigate = useCallback((gx: number, gy: number) => {
     if (!containerRef.current) return;
     const cw = containerRef.current.clientWidth;
     const ch = containerRef.current.clientHeight;
     setView(v => ({ ...v, tx: cw / 2 - gx * v.scale, ty: ch / 2 - gy * v.scale }));
   }, []);
+
+  const zoom = useCallback((factor: number | 'actual') => {
+    if (!containerRef.current) return;
+    const cx = containerRef.current.clientWidth / 2;
+    const cy = containerRef.current.clientHeight / 2;
+    setView(v => zoomAround(v, cx, cy, factor));
+  }, []);
+
+  const togglePlayback = useCallback(() => {
+    if (!scopedSteps?.length) return;
+    if (!isPlaying) goToStep(scopedIdx >= scopedSteps.length - 1 ? 0 : scopedIdx);
+    setIsPlaying(!isPlaying);
+  }, [goToStep, isPlaying, scopedIdx, scopedSteps]);
+
+  const stepBy = useCallback((offset: number) => {
+    if (!scopedSteps?.length) return;
+    setIsPlaying(false);
+    goToStep(Math.max(0, Math.min(scopedSteps.length - 1, scopedIdx + offset)));
+  }, [goToStep, scopedSteps, scopedIdx]);
+
+  useEffect(() => {
+    if (!interactive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (ignoreShortcut(e) || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== '+')) return;
+      switch (e.key.toLowerCase()) {
+        case 'escape': clearSelection(); break;
+        case 'f': handleFitView(); break;
+        case 'z': zoomToSelection(); break;
+        case '1': zoom('actual'); break;
+        case '+': case '=': zoom(1.2); break;
+        case '-': zoom(1 / 1.2); break;
+        case ' ':
+          if (!scopedSteps?.length || (e.target instanceof Element && e.target.closest('button, [role="button"]'))) return;
+          if (!e.repeat) togglePlayback();
+          break;
+        case 'arrowleft': case 'arrowright':
+          if (!scopedSteps?.length) return;
+          stepBy(e.key === 'ArrowLeft' ? -1 : 1);
+          break;
+        default: return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [interactive, clearSelection, handleFitView, zoomToSelection, zoom, scopedSteps, togglePlayback, stepBy]);
 
   if (!model || !graphData) return null;
 
@@ -437,9 +538,10 @@ export function GraphCanvas() {
     <div ref={containerRef} style={styles.root}>
       {/* Toolbar */}
       <div style={styles.toolbar}>
-        <ToolBtn label="+" title="Zoom in" onClick={() => setView(v => ({ ...v, scale: Math.min(v.scale * 1.2, 4) }))} />
-        <ToolBtn label="−" title="Zoom out" onClick={() => setView(v => ({ ...v, scale: Math.max(v.scale / 1.2, 0.06) }))} />
-        <ToolBtn label="⊡" title="Fit to view" onClick={handleFitView} />
+        <ToolBtn label="+" title={shortcuts.zoomIn} onClick={() => zoom(1.2)} />
+        <ToolBtn label="−" title={shortcuts.zoomOut} onClick={() => zoom(1 / 1.2)} />
+        <ToolBtn label="⊡" title={shortcuts.fit} onClick={handleFitView} />
+        <ToolBtn label="◎" title={shortcuts.selection} disabled={!selectedNode} onClick={zoomToSelection} />
         <ToolBtn label="⊞" title="Scope view" active={showScope} onClick={() => setShowScope(s => !s)} />
         <ToolBtn label={direction === 'LR' ? '↕' : '↔'} title={direction === 'LR' ? 'Switch to top-down layout' : 'Switch to left-right layout'} onClick={() => setDirection(d => d === 'LR' ? 'TB' : 'LR')} />
       </div>
@@ -447,11 +549,19 @@ export function GraphCanvas() {
       {/* SVG canvas */}
       <svg
         ref={svgRef}
-        style={{ ...styles.svg, cursor }}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        tabIndex={-1}
+        aria-label="Model graph"
+        className={lineage && !activeStep ? 'graph-lineage' : undefined}
+        data-zoomed-out={view.scale < 1 || undefined}
+        style={{ ...styles.svg, cursor, touchAction: 'pinch-zoom' }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onClick={e => {
+          if (e.target === e.currentTarget && !justDragged.current) clearSelection();
+        }}
         onDoubleClick={handleDblClick}
       >
         <g transform={`translate(${view.tx},${view.ty}) scale(${view.scale})`}>
@@ -468,6 +578,7 @@ export function GraphCanvas() {
                 nodes={displayNodes}
                 direction={direction}
                 hovered={hoveredEdgeId === edge.id}
+                adjacent={edge.fromId === hoveredNodeId || edge.toId === hoveredNodeId}
                 selected={
                   isActiveEdge ||
                   (lineage ? (lineage.upEdgeIds.has(edge.id) || lineage.downEdgeIds.has(edge.id)) : false)
@@ -496,7 +607,7 @@ export function GraphCanvas() {
                 direction={direction}
                 selected={node.id === selectedNodeId}
                 dimmed={
-                  isPending ||
+                  (isPending && node.id !== selectedNodeId) ||
                   (compositePath.length === 0 && !!lineage && !activeNodeId &&
                     !lineage.upstream.has(node.id) &&
                     !lineage.downstream.has(node.id) &&
@@ -532,6 +643,7 @@ export function GraphCanvas() {
       </svg>
 
       <MiniMap
+        compact={isNarrow}
         nodes={displayNodes}
         edges={graphData.edges}
         bbox={graphData.bbox}
@@ -546,7 +658,7 @@ export function GraphCanvas() {
           selectedNodeId={selectedNodeId}
           onSelectNode={nodeId => {
             if (!nodeId) return;
-            dispatch({ type: 'SET_SELECTION', selection: { kind: 'node', id: nodeId.replace(/^node:/, '') } });
+            dispatch({ type: 'SET_SELECTION', selection: { kind: 'node', id: nodeId.replace(/^node:/, ''), compositePath } });
           }}
         />
       )}
@@ -557,23 +669,19 @@ export function GraphCanvas() {
           steps={scopedSteps}
           stepIdx={scopedIdx}
           isPlaying={isPlaying}
-          onPlay={() => {
-            // Also selects the current step's node right away, rather than
-            // waiting for the first tick.
-            goToStep(scopedIdx >= scopedSteps.length - 1 ? 0 : scopedIdx);
-            setIsPlaying(true);
-          }}
-          onPause={() => setIsPlaying(false)}
+          onToggle={togglePlayback}
           onFirst={() => { setIsPlaying(false); goToStep(0); }}
           onLast={() => { setIsPlaying(false); goToStep(scopedSteps.length - 1); }}
-          onPrev={() => { setIsPlaying(false); goToStep(Math.max(0, scopedIdx - 1)); }}
-          onNext={() => { setIsPlaying(false); goToStep(Math.min(scopedSteps.length - 1, scopedIdx + 1)); }}
+          onPrev={() => stepBy(-1)}
+          onNext={() => stepBy(1)}
           onClose={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEPS', steps: null }); }}
         />
       )}
 
       {/* Scale indicator */}
-      <div style={styles.scaleIndicator}>{Math.round(view.scale * 100)}%</div>
+      <button style={styles.scaleIndicator} {...shortcuts.actual.props} onClick={() => zoom('actual')}>
+        {Math.round(view.scale * 100)}%
+      </button>
     </div>
   );
 }
@@ -584,13 +692,13 @@ interface PlaybackBarProps {
   steps: import('@openmle/omle').StepSnapshot[];
   stepIdx: number;
   isPlaying: boolean;
-  onPlay: () => void; onPause: () => void;
+  onToggle: () => void;
   onFirst: () => void; onLast: () => void;
   onPrev: () => void; onNext: () => void;
   onClose: () => void;
 }
 
-function PlaybackBar({ steps, stepIdx, isPlaying, onPlay, onPause, onFirst, onLast, onPrev, onNext, onClose }: PlaybackBarProps) {
+function PlaybackBar({ steps, stepIdx, isPlaying, onToggle, onFirst, onLast, onPrev, onNext, onClose }: PlaybackBarProps) {
   const step = steps[stepIdx];
   const pct = steps.length > 1 ? (stepIdx / (steps.length - 1)) * 100 : 0;
   const hasWarn = step?.warnings.length > 0;
@@ -600,11 +708,11 @@ function PlaybackBar({ steps, stepIdx, isPlaying, onPlay, onPause, onFirst, onLa
       <div style={pbStyles.inner}>
         {/* Controls */}
         <button style={pbStyles.btn} onClick={onFirst} title="First step">⏮</button>
-        <button style={pbStyles.btn} onClick={onPrev} title="Previous">⏪</button>
-        <button style={{ ...pbStyles.btn, ...pbStyles.btnPlay }} onClick={isPlaying ? onPause : onPlay}>
+        <button style={pbStyles.btn} onClick={onPrev} {...shortcuts.previous.props}>⏪</button>
+        <button style={{ ...pbStyles.btn, ...pbStyles.btnPlay }} {...(isPlaying ? shortcuts.pause : shortcuts.play).props} onClick={onToggle}>
           {isPlaying ? '⏸' : '▶'}
         </button>
-        <button style={pbStyles.btn} onClick={onNext} title="Next">⏩</button>
+        <button style={pbStyles.btn} onClick={onNext} {...shortcuts.next.props}>⏩</button>
         <button style={pbStyles.btn} onClick={onLast} title="Last step">⏭</button>
 
         {/* Progress track */}
@@ -676,30 +784,28 @@ const pbStyles: Record<string, React.CSSProperties> = {
     width: 6, height: 6, borderRadius: '50%', transition: 'background 0.2s',
   },
   label: {
-    fontSize: 11, color: 'var(--t-text4)', whiteSpace: 'nowrap',
+    fontSize: FONT.small, color: 'var(--t-text4)', whiteSpace: 'nowrap',
     display: 'flex', alignItems: 'center', gap: 6,
     // Fixed basis, shrinkable only when the bar itself is narrower than its
     // content (a phone): the step counter and the track keep their places as
     // the name changes, and a long name ellipsises instead of pushing.
-    // 240px leaves ~200px for the name after the counter, which covers the
-    // 95th percentile of node names in the test corpus (33 chars); the rare
-    // longer one truncates and keeps its full text in the title tooltip.
     flex: '0 1 240px', overflow: 'hidden',
   },
   nodeName: {
-    color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: 10,
+    color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: FONT.small,
     overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0,
   },
   nodeNameWarn: { color: 'var(--t-warn)' },
-  warnBadge: { fontSize: 9, color: 'var(--t-warn)', background: 'var(--t-warn-bg)', border: '1px solid var(--t-node-warn-b)', borderRadius: 8, padding: '1px 5px', flexShrink: 0 },
+  warnBadge: { fontSize: FONT.caption, color: 'var(--t-warn)', background: 'var(--t-warn-bg)', border: '1px solid var(--t-node-warn-b)', borderRadius: 8, padding: '1px 5px', flexShrink: 0 },
   closeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: 'var(--t-muted)', fontSize: 12, padding: '0 2px', flexShrink: 0 },
 };
 
-function ToolBtn({ label, title, active, onClick }: { label: string; title?: string; active?: boolean; onClick: () => void }) {
+function ToolBtn({ label, title, active, disabled, onClick }: { label: string; title: string | Shortcut; active?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
     <button
-      style={{ ...btnStyles.base, ...(active ? btnStyles.active : {}) }}
-      title={title}
+      style={{ ...btnStyles.base, ...(active ? btnStyles.active : {}), ...(disabled ? { opacity: 0.4, cursor: 'default' } : {}) }}
+      {...(typeof title === 'string' ? { title, 'aria-label': title } : title.props)}
+      disabled={disabled}
       onClick={onClick}
     >
       {label}
@@ -729,6 +835,8 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     gap: 2,
+    maxHeight: 'calc(100% - 48px)',
+    overflowY: 'auto',
     background: 'var(--t-surface)',
     border: '1px solid var(--t-frame)',
     borderRadius: 8,
@@ -736,11 +844,16 @@ const styles: Record<string, React.CSSProperties> = {
     boxShadow: '0 2px 8px var(--t-node-shadow)',
   },
   scaleIndicator: {
+    border: '1px solid var(--t-frame)',
+    borderRadius: 5,
+    background: 'var(--t-surface)',
+    padding: '3px 6px',
+    cursor: 'pointer',
     position: 'absolute',
     bottom: 12,
     left: 12,
-    fontSize: 10,
-    color: 'var(--t-faint)',
+    fontSize: FONT.small,
+    color: 'var(--t-text3)',
     fontFamily: 'monospace',
     zIndex: 10,
   },
@@ -754,6 +867,7 @@ const btnStyles: Record<string, React.CSSProperties> = {
     color: 'var(--t-text4)',
     fontSize: 14,
     width: 28,
+    flexShrink: 0,
     height: 28,
     borderRadius: 5,
     display: 'flex',

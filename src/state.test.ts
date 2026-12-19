@@ -28,3 +28,18 @@ describe('SET_STEP_SELECTION', () => {
     expect(s.selectionHistory).toEqual([null, node('a'), node('s1'), node('b'), node('s2')]);
   });
 });
+
+describe('verification inputs in Debug', () => {
+  it('clears the previous trace, preserves the original input for reset and clears it on model changes', () => {
+    let s = reducer({ ...initialState, inferenceOutputJson: 'old', inferenceSteps: [], inferenceStepIdx: 0 },
+      { type: 'REPLACE_DEBUG_INPUT', json: 'batch', verificationIndex: 0 });
+    expect(s.inferenceSteps).toBeNull();
+    expect(s.inferenceOutputJson).toBeNull();
+    s = reducer(s, { type: 'SET_INFERENCE_INPUT', json: 'edited' });
+    expect(s.verificationDebug).toEqual({ index: 0, json: 'batch' });
+    expect(reducer(s, { type: 'REPLACE_DEBUG_INPUT', json: 'sample' }).verificationDebug).toBeNull();
+    s = reducer(s, { type: 'LOAD_MODEL', fileName: 'next', model: {}, validation: { valid: true, errors: [], warnings: [], issues: [] } });
+    expect(s.verificationDebug).toBeNull();
+    expect(s.inferenceInputJson).toBe('{}');
+  });
+});

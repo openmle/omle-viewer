@@ -1,3 +1,4 @@
+import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
 
 // ── Public component ──────────────────────────────────────────────────────────
@@ -97,7 +98,7 @@ function JsonNode({ value, depth, defaultOpenDepth }: { value: unknown; depth: n
 const s: Record<string, React.CSSProperties> = {
   root: {
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'var(--t-text2)',
     background: 'var(--t-surface)',
     border: '1px solid var(--t-frame)',
@@ -108,7 +109,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   rootInline: {
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'var(--t-text2)',
     background: 'none',
     border: 'none',
@@ -160,7 +161,7 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     cursor: 'pointer',
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'inherit',
     lineHeight: 'inherit',
   },
@@ -173,7 +174,7 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     cursor: 'pointer',
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'inherit',
     lineHeight: 'inherit',
   },

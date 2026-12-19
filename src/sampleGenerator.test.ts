@@ -17,20 +17,6 @@ describe('generateSampleInput', () => {
     expect(parse({})).toEqual({});
   });
 
-  test('model with no inputs uses schema features as top-level keys', () => {
-    const model: OMLEModel = {
-      model_schema: {
-        features: [
-          { name: 'age', type: { dtype: 'FLOAT32', shape: [] } },
-          { name: 'income', type: { dtype: 'FLOAT32', shape: [] } },
-        ],
-      },
-    };
-    const result = parse(model);
-    expect(Object.keys(result)).toContain('age');
-    expect(Object.keys(result)).toContain('income');
-  });
-
   test('model with declared input and shape generates array', () => {
     const model: OMLEModel = {
       inputs: [{ name: 'x', type: { dtype: 'FLOAT32', shape: [4] } }],
@@ -96,12 +82,11 @@ describe('generateSampleInput', () => {
 
   test('discrete domain picks a valid value', () => {
     const model: OMLEModel = {
-      inputs: [{ name: 'cat', type: { dtype: 'FLOAT32', shape: [] } }],
-      model_schema: {
+      inputs: [{
+        name: 'cat',
+        type: { dtype: 'FLOAT32', shape: [] },
         features: [
           {
-            name: 'cat',
-            type: { dtype: 'FLOAT32', shape: [] },
             domain: {
               discrete: {
                 values: [
@@ -113,7 +98,7 @@ describe('generateSampleInput', () => {
             },
           },
         ],
-      },
+      }],
     };
     const result = parse(model);
     expect([1, 2, 3]).toContain(result['cat']);
@@ -121,12 +106,11 @@ describe('generateSampleInput', () => {
 
   test('continuous interval generates value in range', () => {
     const model: OMLEModel = {
-      inputs: [{ name: 'temp', type: { dtype: 'FLOAT32', shape: [] } }],
-      model_schema: {
+      inputs: [{
+        name: 'temp',
+        type: { dtype: 'FLOAT32', shape: [] },
         features: [
           {
-            name: 'temp',
-            type: { dtype: 'FLOAT32', shape: [] },
             domain: {
               continuous: {
                 intervals: [
@@ -140,7 +124,7 @@ describe('generateSampleInput', () => {
             },
           },
         ],
-      },
+      }],
     };
     // Run a few times to confirm the value is always in [5, 7]. The range is
     // deliberately not [0, 1] — those are the fallbacks used when the margins
@@ -155,12 +139,11 @@ describe('generateSampleInput', () => {
 
   test('string discrete domain picks a valid string', () => {
     const model: OMLEModel = {
-      inputs: [{ name: 'color', type: { dtype: 'STRING', shape: [] } }],
-      model_schema: {
+      inputs: [{
+        name: 'color',
+        type: { dtype: 'STRING', shape: [] },
         features: [
           {
-            name: 'color',
-            type: { dtype: 'STRING', shape: [] },
             domain: {
               discrete: {
                 values: [
@@ -171,22 +154,25 @@ describe('generateSampleInput', () => {
             },
           },
         ],
-      },
+      }],
     };
     const result = parse(model);
     expect(['red', 'blue']).toContain(result['color']);
   });
 
-  test('range features expand to individual columns (no declared inputs)', () => {
+  test('a matrix input takes its range features\' domains column by column', () => {
     const model: OMLEModel = {
-      model_schema: {
-        features: [
-          { range: { prefix: 'f_', start: 0, end: 3 }, type: { dtype: 'FLOAT32', shape: [] } },
-        ],
-      },
+      inputs: [{
+        name: 'X',
+        type: { dtype: 'FLOAT32', shape: [-1, 3] },
+        features: [{
+          range: { prefix: 'f_', start: 0, end: 3 },
+          domain: { discrete: { values: [{ value: { double_value: 4.0 } }] } },
+        }],
+      }],
     };
-    const result = parse(model);
-    expect(Object.keys(result)).toEqual(expect.arrayContaining(['f_0', 'f_1', 'f_2']));
+    const rows = parse(model)['X'] as number[][];
+    expect(rows).toEqual([[4, 4, 4]]);
   });
 
   test('result is valid JSON', () => {

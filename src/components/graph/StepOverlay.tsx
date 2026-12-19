@@ -2,6 +2,7 @@
 // Displays input values, output values, and any warnings for that step.
 
 import React from 'react';
+import { FONT } from '../typography.ts';
 import type { StepSnapshot, SerializedTensor } from '@openmle/omle';
 import type { GNode } from './layout.ts';
 
@@ -12,9 +13,9 @@ interface StepOverlayProps {
   canvasH: number;
 }
 
-const CARD_W = 230;
+const CARD_W = 256;
 const CARD_PAD = 10;
-const ROW_H = 14;
+const ROW_H = 17;
 const _SECTION_H = 16;
 
 export function StepOverlay({ step, node, canvasW, canvasH }: StepOverlayProps) {
@@ -91,7 +92,7 @@ export function StepOverlay({ step, node, canvasW, canvasH }: StepOverlayProps) 
             row++;
             return (
               <text key={i} x={cx + CARD_PAD + 6} y={rowY(row)}
-                fill="var(--t-warn)" fontSize={9} fontFamily="monospace">
+                fill="var(--t-warn)" fontSize={FONT.caption} fontFamily="monospace">
                 {truncate(w, 28)}
               </text>
             );
@@ -106,7 +107,7 @@ function SectionLabel({ x, y, label, isWarn = false }: { x: number; y: number; l
   return (
     <text x={x} y={y}
       fill={isWarn ? 'var(--t-warn)' : 'var(--t-muted)'}
-      fontSize={9} fontWeight="600"
+      fontSize={FONT.caption} fontWeight="600"
       style={{ textTransform: 'uppercase', letterSpacing: '0.06em' }}
     >
       {label}
@@ -127,11 +128,11 @@ function TensorRow({ x, y, name, tensor, isOutput }: {
 
   return (
     <g>
-      <text x={x + 6} y={y} fill={nameColor} fontSize={9} fontFamily="monospace">
+      <text x={x + 6} y={y} fill={nameColor} fontSize={FONT.caption} fontFamily="monospace">
         {truncate(name, 14)}
       </text>
-      <text x={x + 100} y={y} fill={valueColor} fontSize={9} fontFamily="monospace">
-        {valueStr}
+      <text x={x + 112} y={y} fill={valueColor} fontSize={FONT.caption} fontFamily="monospace">
+        {truncate(valueStr, 17)}
       </text>
     </g>
   );

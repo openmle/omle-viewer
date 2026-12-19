@@ -132,12 +132,13 @@ function MatrixView({ values, rows, cols }: { values: number[]; rows: number; co
   );
 }
 
-function FlatView({ values }: { values: number[] | string[] | boolean[] }) {
+function FlatView({ values }: { values: DenseValues }) {
   return (
     <div style={styles.flatView}>
-      {(values as (number | string | boolean)[]).map((v, i) => (
-        <span key={i} style={styles.flatCell}>
-          {typeof v === 'number' ? formatNum(v) : String(v)}
+      {(values as (number | string | boolean | null)[]).map((v, i) => (
+        // A null string is missing, shown apart from "" (an ordinary value).
+        <span key={i} style={v === null ? { ...styles.flatCell, ...styles.nullCell } : styles.flatCell}>
+          {typeof v === 'number' ? formatNum(v) : v === null ? 'null' : v === '' ? '""' : String(v)}
         </span>
       ))}
     </div>
@@ -153,7 +154,9 @@ function MetaPill({ label, value }: { label: string; value: string }) {
   );
 }
 
-function getDenseValues(tensor: import('@openmle/omle').Tensor): number[] | string[] | boolean[] {
+type DenseValues = number[] | (string | null)[] | boolean[];
+
+function getDenseValues(tensor: import('@openmle/omle').Tensor): DenseValues {
   if (tensor.float32_data) return tensor.float32_data;
   if (tensor.float64_data) return tensor.float64_data;
   if (tensor.int32_data) return tensor.int32_data;
@@ -225,6 +228,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 4,
     padding: '2px 7px', fontFamily: 'monospace', fontSize: 11, color: 'var(--t-text2)',
   },
+  nullCell: { color: 'var(--t-text4)', fontStyle: 'italic' },
   truncNote: { fontSize: 11, color: 'var(--t-muted)', marginTop: 10, fontStyle: 'italic' },
   csrInfo: { fontSize: 11 },
   csrRow: { display: 'flex', gap: 10, marginBottom: 6 },

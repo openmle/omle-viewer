@@ -5,22 +5,26 @@ import type {
   OMLEModel, Node, TensorType, MeasureLevel, OutputRole,
   NameRange, Feature,
 } from '@openmle/omle';
+import { modelFeatures } from '../../modelFeatures.ts';
 import type { ValidationResult } from '@openmle/omle';
 
 // ── Dimension constants ───────────────────────────────────────────────────────
 
 export const DIM = {
   NODE_W: 228,
-  NODE_HEADER_H: 44,
-  NODE_PORT_H: 22,
-  TERMINAL_W: 160,
-  TERMINAL_H: 54,
-  TERMINAL_FEATURE_H: 14,
+  NODE_HEADER_H: 48,
+  NODE_PORT_H: 24,
+  TERMINAL_W: 176,
+  TERMINAL_H: 58,
+  TERMINAL_FEATURE_H: 17,
   PORT_R: 5,
-  H_GAP: 96,
+  H_GAP: 84,
   V_GAP: 20,
   PADDING: 40,
 } as const;
+
+// Rounded-up monospace advances for 13px names, 12px ports and 11px types.
+export const CHAR_W = { name: 8, port: 8, type: 7 } as const;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -48,7 +52,6 @@ export interface GNode {
   terminalType?: TensorType;
   featureLabels?: string[];
   featureDtypes?: string[];   // parallel to featureLabels — dtype string per feature row
-  featureCastLabel?: string;  // e.g. "F64[N×6] → F32[N×6]" when input/feature dtypes differ
   isComposite: boolean;
   collapsed: boolean;
   // For composite scope
@@ -84,6 +87,23 @@ export interface GraphData {
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
+
+export function graphView(bbox: GraphData['bbox'], width: number, height: number) {
+  // The bounding box already includes layout padding. Fit the actual cards
+  // with a screen-space gutter for the toolbar and room for the port circles.
+  const w = Math.max(1, bbox.w - 2 * DIM.PADDING);
+  const h = Math.max(1, bbox.h - 2 * DIM.PADDING);
+  const left = Math.min(56, width / 5);
+  const margin = 16;
+  const availableW = Math.max(1, width - left - margin);
+  const availableH = Math.max(1, height - 2 * margin);
+  const scale = Math.min(1, availableW / w, availableH / h);
+  return {
+    scale,
+    tx: left + (availableW - w * scale) / 2 - DIM.PADDING * scale,
+    ty: margin + (availableH - h * scale) / 2 - DIM.PADDING * scale,
+  };
+}
 
 export function buildGraphData(
   model: OMLEModel,
@@ -188,11 +208,10 @@ function buildModelGraph(
   }
 
   // Schema feature name aliasing
-  for (const feat of model.model_schema?.features ?? []) {
+  for (const { feature: feat, source: src } of modelFeatures(model)) {
     const names = feat.name
       ? [feat.name]
       : feat.range ? expandRange(feat.range) : [];
-    const src = feat.source ?? feat.name ?? '';
     const srcProducer = producers.get(src) ?? `input:${src}`;
     for (const n of names) {
       if (!producers.has(n)) producers.set(n, srcProducer);
@@ -276,6 +295,18 @@ function buildModelGraph(
   }
 
   attachInputFeatures(nodes, model);
+  // Size each terminal column to its widest label, including feature rows.
+  const widths = { input: 128, output: 128 };
+  for (const node of nodes.values()) {
+    if (node.kind === 'node') continue;
+    const type = typeLabel(node.terminalType);
+    const featureLength = node.featureLabels?.reduce((max, label) => Math.max(max, label.length), 0) ?? 0;
+    widths[node.kind] = Math.max(widths[node.kind], node.label.length * CHAR_W.name + 24,
+      Math.max(type.length, featureLength) * CHAR_W.type + 20);
+  }
+  for (const node of nodes.values()) {
+    if (node.kind !== 'node') node.w = Math.min(widths[node.kind], DIM.TERMINAL_W);
+  }
   applyLayout(nodes, edges, direction);
   const scopeSteps = buildScopeSteps(model, producers);
   const bbox = computeBbox(nodes);
@@ -305,53 +336,32 @@ function buildCompositeGraph(
     return { nodes: new Map(), edges: [], bbox: { w: 200, h: 100 }, scopeSteps: [] };
   }
 
-  const composite = compositeNode.composite;
-  const parentInputNames = expandInputs(compositeNode.inputs ?? []);
-
-  // Build input aliases map: enclosing_name → internal_name
-  const inputAliasMap = new Map<string, string>();
-  for (const alias of composite.input_aliases ?? []) {
-    inputAliasMap.set(alias.from_name, alias.to_name);
-  }
-  // Build output aliases map: internal_name → enclosing_name
-  const outputAliasMap = new Map<string, string>();
-  for (const alias of composite.output_aliases ?? []) {
-    outputAliasMap.set(alias.from_name, alias.to_name);
-  }
-
-  // Inherited inputs in internal scope
-  const internalInputNames = parentInputNames.map(n => inputAliasMap.get(n) ?? n);
-
-  // Published outputs: find what internal names map to enclosing outputs
-  const enclosingOutputs = compositeNode.outputs ?? [];
-  const publishedInternal = enclosingOutputs.map(out => {
-    const internalName = [...outputAliasMap.entries()]
-      .find(([, ext]) => ext === out.name)?.[0] ?? out.name;
-    return { internal: internalName, external: out.name, type: out.type, role: out.role };
-  });
-
-  // Build a synthetic model for the composite interior
+  const { inputs, outputs } = compositePorts(compositeNode);
   const syntheticModel: OMLEModel = {
-    inputs: internalInputNames.map(n => ({ name: n })),
-    outputs: publishedInternal.map(p => ({ name: p.internal, type: p.type, role: p.role })),
-    nodes: composite.nodes ?? [],
+    inputs: inputs.map(name => ({ name })),
+    outputs: outputs.map(({ internal, type, role }) => ({ name: internal, type, role })),
+    nodes: compositeNode.composite.nodes ?? [],
     tensor_entries: model.tensor_entries,
   };
 
   const graphData = buildModelGraph(syntheticModel, validation, collapsed, direction);
-
-  // Rename output terminal labels to their external (to_name) aliases
-  if (outputAliasMap.size > 0) {
-    for (const [fromName, toName] of outputAliasMap) {
-      const nodeId = `output:${fromName}`;
-      const node = graphData.nodes.get(nodeId);
-      if (node) {
-        graphData.nodes.set(nodeId, { ...node, label: toName });
-      }
-    }
+  for (const { internal, external } of outputs) {
+    const node = graphData.nodes.get(`output:${internal}`);
+    if (node) node.label = external;
   }
-
   return graphData;
+}
+
+// The graph and model search must agree on terminal IDs inside composites.
+export function compositePorts(node: Node) {
+  const inputNames = new Map(node.composite?.input_aliases?.map(a => [a.from_name, a.to_name]));
+  const outputNames = new Map(node.composite?.output_aliases?.map(a => [a.to_name, a.from_name]));
+  return {
+    inputs: expandInputs(node.inputs ?? []).map(name => inputNames.get(name) ?? name),
+    outputs: (node.outputs ?? []).map(({ name, type, role }) => ({
+      internal: outputNames.get(name) ?? name, external: name, type, role,
+    })),
+  };
 }
 
 // ── Layout engine ─────────────────────────────────────────────────────────────
@@ -462,7 +472,7 @@ function buildScopeSteps(model: OMLEModel, _producers: Map<string, string>): Sco
 
   // Schema features
   const featureNames: string[] = [];
-  for (const feat of model.model_schema?.features ?? []) {
+  for (const { feature: feat } of modelFeatures(model)) {
     const names = feat.name ? [feat.name] : feat.range ? expandRange(feat.range) : [];
     for (const n of names) if (!cumulative.includes(n)) featureNames.push(n);
   }
@@ -550,12 +560,8 @@ function attachInputFeatures(nodes: Map<string, GNode>, model: OMLEModel) {
 
   // Collect features per input
   const byInput = new Map<string, Array<{ f: Feature; label: string }>>();
-  for (const f of model.model_schema?.features ?? []) {
-    let inp: string | null = null;
-    if (f.source && inputNames.has(f.source)) inp = f.source;
-    else if (!f.source && f.name && inputNames.has(f.name)) inp = f.name;
-    else if (f.range?.prefix && inputNames.has(f.range.prefix)) inp = f.range.prefix;
-    else if (inputs.length === 1) inp = inputs[0].name;
+  for (const { feature: f, source } of modelFeatures(model)) {
+    const inp: string | null = inputNames.has(source) ? source : null;
     if (!inp) continue;
     const arr = byInput.get(inp) ?? [];
     arr.push({ f, label: featureLabel(f) });
@@ -569,10 +575,10 @@ function attachInputFeatures(nodes: Map<string, GNode>, model: OMLEModel) {
     if (entries.length === 0 || trivial) continue;
 
     const labels = entries.map(e => e.label);
+    // A feature has its input's type; the measure level refines the colour.
+    const inputType = inp.type?.dtype;
     const dtypes = entries.map(e => {
-      const d = e.f.type?.dtype;
-      if (d && d !== 'DATA_TYPE_UNSPECIFIED') return d;
-      // Fall back to measure_level for color inference
+      if (inputType === 'STRING') return 'STRING';
       switch (e.f.measure_level) {
         case 'CONTINUOUS': return '';
         case 'NOMINAL':    return 'STRING';
@@ -587,18 +593,6 @@ function attachInputFeatures(nodes: Map<string, GNode>, model: OMLEModel) {
     n.featureDtypes = dtypes;
     n.h = DIM.TERMINAL_H + labels.length * DIM.TERMINAL_FEATURE_H;
     // portY stays at TERMINAL_H/2 so edges connect to the header area, not the extended body
-
-    // Detect dtype mismatch between input and its features
-    const inputDtype = inp.type?.dtype;
-    const featDtypes = new Set(entries.map(e => e.f.type?.dtype).filter(Boolean));
-    if (inputDtype && featDtypes.size === 1) {
-      const featDtype = [...featDtypes][0]!;
-      if (featDtype !== inputDtype) {
-        const inLabel = typeLabel(inp.type);
-        const featLabel = typeLabel({ dtype: featDtype, shape: inp.type?.shape ?? [] });
-        n.featureCastLabel = `${inLabel} → ${featLabel}`;
-      }
-    }
   }
 }
 
@@ -611,10 +605,10 @@ function expandInputs(inputs: Array<{ name?: { value: string }; range?: NameRang
   return names;
 }
 
-function expandRange(range: NameRange): string[] {
+export function expandRange(range: NameRange): string[] {
   const names: string[] = [];
   const w = range.width ?? 0;
-  for (let i = range.start; i < range.end; i++) {
+  for (let i = range.start ?? 0; i < range.end; i++) {
     names.push(`${range.prefix}${w > 0 ? String(i).padStart(w, '0') : i}`);
   }
   return names;

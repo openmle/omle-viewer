@@ -1,4 +1,9 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
+import type { Selection } from '../state.ts';
+import { ModelSearch } from './ModelSearch.tsx';
+import { ignoreShortcut, shortcuts } from './shortcuts.ts';
+import { ShortcutHelp } from './ShortcutHelp.tsx';
+import { modelFeatures } from '../modelFeatures.ts';
 import type { Feature, OMLEModel, Node } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { BreadcrumbBar } from './BreadcrumbBar.tsx';
@@ -154,7 +159,7 @@ export interface FeatureContext {
 // - Multiple intermediate tensors → names encode source per-tensor, no inputLabel
 function resolveFeatureContext(model: OMLEModel, node: Node): FeatureContext {
   const producers = buildProducerMap(model, node.name);
-  const schemaNames = buildFeatureNames(model.model_schema?.features ?? []);
+  const schemaNames = buildFeatureNames(modelFeatures(model).map(f => f.feature));
 
   let intermediateCount = 0;
   let singleIntermediateName: string | null = null;
@@ -229,15 +234,52 @@ function resolveFeatureContext(model: OMLEModel, node: Node): FeatureContext {
   return { names, tooltips, inputLabel };
 }
 
-export function CenterPanel() {
-  const { state, loadFile } = useApp();
+interface CenterPanelProps {
+  maximized: boolean;
+  onToggleMaximize: () => void;
+  drawerOpen: boolean;
+  showInspector: () => void;
+}
+
+export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspector }: CenterPanelProps) {
+  const { state, dispatch, loadFile } = useApp();
   const { model, navHistory, navCursor } = state;
   const [showJsonEditor, setShowJsonEditor] = useState(false);
+  const [dialog, setDialog] = useState<'search' | 'shortcuts' | null>(null);
+  const [focusRequest, setFocusRequest] = useState<Selection | null>(null);
+  const shortcutsEnabled = !showJsonEditor && !drawerOpen && !dialog;
 
+  useEffect(() => {
+    if (!shortcutsEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (ignoreShortcut(e) || e.repeat) return;
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setDialog('shortcuts');
+      } else if (model && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDialog('search');
+      } else if (model && e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        onToggleMaximize();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shortcutsEnabled, model, onToggleMaximize]);
+
+  function locate(selection: Selection) {
+    setDialog(null);
+    dispatch({ type: 'LOCATE', selection });
+    setFocusRequest(selection);
+    if (selection.kind === 'tensor' || selection.kind === 'feature') showInspector();
+  }
+
+  const help = dialog === 'shortcuts' && <ShortcutHelp onDismiss={() => setDialog(null)} />;
   if (!model) {
     return showJsonEditor
       ? <JsonEditorPanel onClose={() => setShowJsonEditor(false)} />
-      : <DropTarget onFile={loadFile} onOpenJson={() => setShowJsonEditor(true)} />;
+      : <><DropTarget onFile={loadFile} onOpenJson={() => setShowJsonEditor(true)} />{help}</>;
   }
 
   const currentView = navHistory[navCursor]?.view ?? { kind: 'top_graph' };
@@ -318,11 +360,14 @@ export function CenterPanel() {
   return (
     <div style={styles.root}>
       {/* Hide breadcrumb when JSON editor is open (editor has its own header) */}
-      {!showJsonEditor && <BreadcrumbBar onOpenJsonEditor={() => setShowJsonEditor(true)} />}
+      {!showJsonEditor && <BreadcrumbBar onOpenJsonEditor={() => setShowJsonEditor(true)}
+        onSearch={() => setDialog('search')} maximized={maximized} onToggleMaximize={onToggleMaximize} />}
+      {help}
+      {dialog === 'search' && <ModelSearch model={model} onPick={locate} onDismiss={() => setDialog(null)} />}
       <div style={styles.canvas}>
         {/* Always keep GraphCanvas mounted so pan/zoom/positions survive all navigation */}
         <div style={{ position: 'absolute', inset: 0, visibility: graphVisible ? 'visible' : 'hidden', pointerEvents: graphVisible ? 'auto' : 'none' }}>
-          <GraphCanvas />
+          <GraphCanvas interactive={shortcutsEnabled && graphVisible} maximized={maximized} focusRequest={focusRequest} />
         </div>
         {!isGraphView && !showJsonEditor && (
           <div style={{ position: 'absolute', inset: 0 }}>
@@ -444,11 +489,12 @@ function UrlForm({ onCancel }: { onCancel: () => void }) {
         <button
           style={{ ...styles.editorBtn, ...styles.editorBtnPrimary, opacity: url.trim() && !loading ? 1 : 0.6 }}
           disabled={!url.trim() || loading}
+          {...shortcuts.loadUrl.props}
           onClick={() => void submit()}
         >
           {loading ? 'Loading…' : 'Load'}
         </button>
-        <button style={styles.editorBtn} disabled={loading} onClick={onCancel}>Cancel</button>
+        <button style={styles.editorBtn} disabled={loading} {...shortcuts.cancelUrl.props} onClick={onCancel}>Cancel</button>
       </div>
       {error
         ? <div style={styles.urlError}>{error}</div>
@@ -512,10 +558,10 @@ function JsonEditorPanel({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {!isView && <span style={styles.editorHint}>⌘↩ to load</span>}
+        {!isView && <span style={styles.editorHint}>{shortcuts.loadJson.key} to load</span>}
         <div style={styles.editorActions}>
           {!isView && (
-            <button style={{ ...styles.editorBtn, ...styles.editorBtnPrimary }} onClick={handleLoad}>
+            <button style={{ ...styles.editorBtn, ...styles.editorBtnPrimary }} {...shortcuts.loadJson.props} onClick={handleLoad}>
               Load model
             </button>
           )}
@@ -616,7 +662,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   editorBtnPrimary: {
     background: 'var(--t-accent)', border: '1px solid var(--t-accent)',
-    color: '#fff',
+    color: 'var(--t-on-accent)',
   },
   editorError: {
     display: 'flex', alignItems: 'flex-start', gap: 8,

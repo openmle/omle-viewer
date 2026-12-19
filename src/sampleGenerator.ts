@@ -1,8 +1,9 @@
 // Generates a plausible random inference input payload from the model schema.
 // Uses dtype, shape, and feature domain/discrete values to produce realistic data.
 
-import type { OMLEModel, Feature, Scalar, ValueDomain } from '@openmle/omle';
+import type { OMLEModel, Scalar, ValueDomain } from '@openmle/omle';
 import { scalarValue } from '@openmle/omle';
+import { expandFeatures, modelFeatures, type FlatFeature } from './modelFeatures.ts';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -74,29 +75,6 @@ function generateScalar(dtype: string, domain?: ValueDomain, featureName?: strin
   return Math.round(Math.random() * 1000) / 1000;
 }
 
-// ── Expand feature list ───────────────────────────────────────────────────────
-
-interface FlatFeature {
-  name: string;
-  feature: Feature;
-}
-
-function expandFeatures(features: Feature[]): FlatFeature[] {
-  const result: FlatFeature[] = [];
-  for (const feat of features) {
-    if (feat.range) {
-      const { prefix, start = 0, end, width = 0 } = feat.range;
-      for (let i = start; i < end; i++) {
-        const padded = width > 0 ? String(i).padStart(width, '0') : String(i);
-        result.push({ name: `${prefix}${padded}`, feature: feat });
-      }
-    } else if (feat.name) {
-      result.push({ name: feat.name, feature: feat });
-    }
-  }
-  return result;
-}
-
 // ── Generate value for one input ──────────────────────────────────────────────
 
 function generateValue(
@@ -134,28 +112,14 @@ function generateValue(
 // ── Public API ────────────────────────────────────────────────────────────────
 
 export function generateSampleInput(model: OMLEModel): string {
-  const inputs = model.inputs ?? [];
-  const features = expandFeatures(model.model_schema?.features ?? []);
-
   const obj: Record<string, unknown> = {};
-
-  if (inputs.length > 0) {
-    for (const inp of inputs) {
-      const dtype = inp.type?.dtype ?? 'FLOAT32';
-      const shape = (inp.type?.shape ?? []).map(Number);
-
-      // Find features that belong to this input (by source or by input name match)
-      let cols = features.filter(f => f.feature.source === inp.name);
-      if (!cols.length) cols = features;
-
-      obj[inp.name] = generateValue(dtype, shape, cols);
-    }
-  } else {
-    // No declared inputs — fall back to individual feature columns
-    for (const { name, feature } of features) {
-      const dtype = feature.type?.dtype ?? 'FLOAT32';
-      obj[name] = generateScalar(dtype, feature.domain, name);
-    }
+  const features = modelFeatures(model);
+  for (const inp of model.inputs ?? []) {
+    const dtype = inp.type?.dtype ?? 'FLOAT32';
+    const shape = (inp.type?.shape ?? []).map(Number);
+    // The input's own features: its columns' domains shape the sample values.
+    const cols = expandFeatures(features.filter(f => f.source === inp.name).map(f => f.feature));
+    obj[inp.name] = generateValue(dtype, shape, cols);
   }
 
   return JSON.stringify(obj, null, 2);

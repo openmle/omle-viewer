@@ -6,7 +6,7 @@ import React from 'react';
 // ── TreeEnsemble icon — two overlapping pine trees ────────────────────────────
 
 function TreeEnsembleParts() {
-  const fill = '#4a9e5c';
+  const fill = 'var(--t-tree-icon, #4a9e5c)';
   return (
     <>
       {/* Back tree (smaller, dimmer) */}
@@ -38,7 +38,7 @@ export function TreeEnsembleIconSvg({ x, y, size = 14 }: { x: number; y: number;
 // ── NeuralNetwork icon — classic MLP: 3 input, 4 hidden, 2 output nodes ─────
 
 function NeuralNetworkParts() {
-  const col = '#7b6cf6';
+  const col = 'var(--t-network-icon, #7b6cf6)';
   const inp = [3.5, 8, 12.5];
   const hid = [2, 5.5, 9.5, 13];
   const out = [5.5, 10.5];
