@@ -1,5 +1,6 @@
 // Scope view: lists names visible at each execution step for debugging name resolution.
 
+import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
 import type { ScopeStep } from './layout.ts';
 
@@ -103,8 +104,8 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 8,
     flexShrink: 0,
   },
-  headerTitle: { fontSize: 12, fontWeight: 600, color: 'var(--t-text3)' },
-  headerHint: { fontSize: 10, color: 'var(--t-muted)', marginLeft: 'auto' },
+  headerTitle: { fontSize: FONT.body, fontWeight: 600, color: 'var(--t-text3)' },
+  headerHint: { fontSize: FONT.caption, color: 'var(--t-muted)', marginLeft: 'auto' },
   list: { flex: 1, overflowY: 'auto', padding: '4px 0' },
   step: {
     borderBottom: '1px solid var(--t-line)',
@@ -120,23 +121,23 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     userSelect: 'none',
   },
-  stepChevron: { color: 'var(--t-muted)', fontSize: 10, width: 10, flexShrink: 0 },
-  stepLabel: { fontSize: 11, color: 'var(--t-accent)', fontFamily: 'monospace', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  stepChevron: { color: 'var(--t-muted)', fontSize: FONT.caption, width: 10, flexShrink: 0 },
+  stepLabel: { fontSize: FONT.body, color: 'var(--t-accent)', fontFamily: 'monospace', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   stepLabelSelected: { color: 'var(--t-accent2)' },
   stepCount: {
-    fontSize: 9, color: 'var(--t-text3)', background: 'var(--t-chip)',
+    fontSize: FONT.caption, color: 'var(--t-text3)', background: 'var(--t-chip)',
     border: '1px solid var(--t-frame)', borderRadius: 8, padding: '1px 5px',
   },
-  stepTotal: { fontSize: 9, color: 'var(--t-faint)' },
+  stepTotal: { fontSize: FONT.caption, color: 'var(--t-faint)' },
   nameList: {
     padding: '0 10px 8px 22px',
     display: 'flex',
     flexDirection: 'column',
     gap: 2,
   },
-  sectionLabel: { fontSize: 9, color: 'var(--t-faint)', marginTop: 4, marginBottom: 2, textTransform: 'uppercase', letterSpacing: '0.05em' },
+  sectionLabel: { fontSize: FONT.caption, color: 'var(--t-faint)', marginTop: 4, marginBottom: 2, textTransform: 'uppercase', letterSpacing: '0.05em' },
   name: {
-    fontSize: 10,
+    fontSize: FONT.caption,
     fontFamily: 'monospace',
     padding: '1px 0',
     overflow: 'hidden',

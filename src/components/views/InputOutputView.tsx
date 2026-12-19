@@ -1,19 +1,23 @@
+import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
 import type { InputSpec, OutputSpec, Feature } from '@openmle/omle';
 import { JsonView } from '../shared/JsonView.tsx';
+import { modelFeatures } from '../../modelFeatures.ts';
 import { useApp } from '../../App.tsx';
 
 export function InputOutputView({
   spec, kind, features = [],
 }: { spec: InputSpec | OutputSpec; kind: 'input' | 'output'; features?: Feature[] }) {
   const { state, dispatch } = useApp();
-  const allFeatures = state.model?.model_schema?.features ?? [];
+  const allFeatures = modelFeatures(state.model);
 
   const role = 'role' in spec ? spec.role : undefined;
   const type = spec.type;
 
   const selectFeature = (id: string, feature: Feature) => {
-    const globalIndex = allFeatures.indexOf(feature);
+    // By input and name: an [N] input's feature is a copy named after it.
+    const globalIndex = allFeatures.findIndex(f => f.source === spec.name
+      && f.feature.name === feature.name && f.feature.range === feature.range);
     dispatch({ type: 'SET_SELECTION', selection: { kind: 'feature', id, index: globalIndex >= 0 ? globalIndex : undefined } });
   };
 
@@ -42,7 +46,6 @@ export function InputOutputView({
           <Section label="Binding">
             <PropGrid>
               {spec.binding.target_name && <Prop k="target" v={spec.binding.target_name} />}
-              {spec.binding.segment_id && <Prop k="segment" v={spec.binding.segment_id} />}
               {spec.binding.rank !== undefined && <Prop k="rank" v={String(spec.binding.rank)} />}
               {spec.binding.values && spec.binding.values.length > 0 && (
                 <Prop k="values" v={spec.binding.values.map(v =>
@@ -104,7 +107,6 @@ function FeatureRow({ feature: f, name, index, showIndex = true, active, onClick
   feature: Feature; name: string; index: number; showIndex?: boolean; active: boolean; onClick: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
-  const typeStr = f.type ? `${f.type.dtype}${f.type.shape?.length ? ` [${f.type.shape.map(d => d <= 0 ? 'N' : d).join('×')}]` : ''}` : null;
   const domainHint = f.domain?.discrete?.values
     ? `${f.domain.discrete.values.length} categories`
     : f.domain?.continuous?.intervals
@@ -128,7 +130,6 @@ function FeatureRow({ feature: f, name, index, showIndex = true, active, onClick
         {f.measure_level && f.measure_level !== 'MEASURE_LEVEL_UNSPECIFIED' && (
           <span style={styles.featureChip}>{f.measure_level}</span>
         )}
-        {typeStr && <span style={styles.featureType}>{typeStr}</span>}
         {domainHint && <span style={styles.featureDomain}>{domainHint}</span>}
       </span>
       <span style={styles.featureArrow}>›</span>
@@ -161,44 +162,44 @@ function Prop({ k, v }: { k: string; v: string | number }) {
 const styles: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' },
   header: {
-    display: 'flex', alignItems: 'center', gap: 8,
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8,
     padding: '14px 20px 10px', borderBottom: '1px solid var(--t-border)', flexShrink: 0,
   },
   arrow: { fontSize: 14, color: 'var(--t-text3)' },
-  name: { fontFamily: 'monospace', fontSize: 14, color: 'var(--t-text)' },
+  name: { overflowWrap: 'anywhere', fontFamily: 'monospace', fontSize: FONT.title, color: 'var(--t-text)' },
   rank: {
-    fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)',
+    fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)',
     borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', fontFamily: 'monospace',
   },
   role: {
-    fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)',
+    fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)',
     borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)',
   },
   content: { flex: 1, overflowY: 'auto', padding: '16px 20px' },
   desc: { color: 'var(--t-text3)', fontSize: 13, lineHeight: 1.6, marginBottom: 16 },
   card: { background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8, padding: '12px 14px', marginBottom: 12 },
-  cardLabel: { fontSize: 11, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
+  cardLabel: { fontSize: FONT.small, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
   propGrid: {
-    display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 16px', fontSize: 12,
+    display: 'grid', gridTemplateColumns: 'fit-content(45%) minmax(0, 1fr)', overflowWrap: 'anywhere', gap: '4px 16px', fontSize: FONT.body,
   },
   pk: { color: 'var(--t-accent)' },
-  pv: { color: 'var(--t-text2)', fontFamily: 'monospace', fontSize: 11 },
+  pv: { color: 'var(--t-text2)', fontFamily: 'monospace', fontSize: FONT.body },
   featureRow: {
     display: 'flex', alignItems: 'center', gap: 8, width: '100%',
     padding: '5px 6px', borderTop: 'none', borderLeft: 'none', borderRight: 'none',
     borderBottom: '1px solid var(--t-line)',
-    fontSize: 12, background: 'none', cursor: 'pointer', textAlign: 'left', borderRadius: 4,
+    fontSize: FONT.body, background: 'none', cursor: 'pointer', textAlign: 'left', borderRadius: 4,
   },
   featureRowHover: { background: 'var(--t-active)' },
   featureRowActive: { background: 'var(--t-active)' },
-  featureIndex: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-muted)', flexShrink: 0 },
-  featureName: { fontFamily: 'monospace', fontSize: 11, color: 'var(--t-text2)', flexShrink: 0 },
+  featureIndex: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)', flexShrink: 0 },
+  featureName: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)', flexShrink: 0 },
   featureMeta: { display: 'flex', gap: 5, flexWrap: 'wrap' as const, alignItems: 'center', flex: 1 },
-  featureArrow: { fontSize: 12, color: 'var(--t-text4)', flexShrink: 0 },
+  featureArrow: { fontSize: FONT.body, color: 'var(--t-text4)', flexShrink: 0 },
   featureChip: {
-    fontSize: 9, padding: '1px 5px', borderRadius: 8,
+    fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8,
     background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)',
   },
-  featureType: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-text4)' },
-  featureDomain: { fontSize: 10, color: 'var(--t-muted)', fontStyle: 'italic' },
+  featureType: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-text4)' },
+  featureDomain: { fontSize: FONT.caption, color: 'var(--t-muted)', fontStyle: 'italic' },
 };

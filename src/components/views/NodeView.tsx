@@ -1,9 +1,13 @@
+import { FONT } from '../typography.ts';
 import React, { useMemo, useState } from 'react';
 import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection, Expression } from '@openmle/omle';
 import { scalarToNumber, tensorToData } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
 import { tvTensor } from '../shared/tensorValue.ts';
+import { formatDuration } from '../shared/formatDuration.ts';
 import { JsonView } from '../shared/JsonView.tsx';
+import { CopyButton } from '../shared/CopyButton.tsx';
+import { prettyJson, tensorValuesJson } from '../../copyJson.ts';
 import { TreeEnsembleIconHtml, NeuralNetworkIconHtml } from '../shared/OMLEIcon.tsx';
 import { TreeEnsembleView } from '../graph/explain/TreeEnsembleView.tsx';
 import { LinearView } from '../graph/explain/LinearView.tsx';
@@ -31,6 +35,7 @@ export function NodeView({ node }: { node: Node }) {
       <div style={styles.titleFirstLine}>
         <span style={styles.titleIcon}>{nodeIcon(node)}</span>
         <span style={styles.titleName}>{node.name}</span>
+        <CopyButton label="Copy node JSON" getText={() => prettyJson(node)} />
       </div>
       {(bodyType || node.domain) && (
         <div style={styles.titleBadges}>
@@ -160,6 +165,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
                   }
                   {expanded && (
                     <div style={styles.inlineTensorExpanded}>
+                      <CopyButton label="Copy tensor values" getText={() => tensorValuesJson(attr.tensor, attr.sparse)} />
                       <JsonView value={attr.tensor ?? attr.sparse} inline />
                     </div>
                   )}
@@ -173,7 +179,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
       {/* Description (field present in some producer outputs) */}
       {(node as unknown as { description?: string }).description && (
         <SectionCard label="Description">
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--t-text3)', lineHeight: 1.5 }}>{(node as unknown as { description: string }).description}</p>
+          <p style={{ margin: 0, fontSize: FONT.body, color: 'var(--t-text3)', lineHeight: 1.5 }}>{(node as unknown as { description: string }).description}</p>
         </SectionCard>
       )}
 
@@ -200,7 +206,7 @@ function ExecutionTab({ step, node: _node }: { step: StepSnapshot; node: Node })
     <>
       {/* Timing + warnings header */}
       <div style={styles.execMeta}>
-        <span style={styles.timing}>⏱ {fmtMs(step.durationMs)}</span>
+        <span style={styles.timing}>⏱ {formatDuration(step.durationMs)}</span>
         {step.warnings.length > 0 && (
           <span style={styles.warnBadge}>⚠ {step.warnings.length} warning{step.warnings.length > 1 ? 's' : ''}</span>
         )}
@@ -464,6 +470,7 @@ function InlineTensorCell({ tensor }: { tensor: import('@openmle/omle').Tensor }
       </button>
       {expanded && (
         <div style={styles.inlineTensorExpanded}>
+          <CopyButton label="Copy tensor values" getText={() => tensorValuesJson(tensor)} />
           <JsonView value={tensor} inline />
         </div>
       )}
@@ -687,12 +694,6 @@ function fmtVal(v: number | string | boolean): string {
   return v.toPrecision(4).replace(/\.?0+$/, '');
 }
 
-function fmtMs(ms: number): string {
-  if (ms < 1) return `${(ms * 1000).toFixed(0)} µs`;
-  if (ms < 1000) return `${ms.toFixed(2)} ms`;
-  return `${(ms / 1000).toFixed(2)} s`;
-}
-
 function tensorShape(t: import('@openmle/omle').Tensor | import('@openmle/omle').SparseTensor): string {
   const shape = t.type?.shape ?? [];
   const dtype = t.type?.dtype?.replace('DATA_TYPE_UNSPECIFIED', '') ?? '';
@@ -803,40 +804,40 @@ const styles: Record<string, React.CSSProperties> = {
   titleFirstLine: { display: 'flex', alignItems: 'center', gap: 8 },
   titleBadges: { display: 'flex', gap: 6, flexWrap: 'wrap' as const, paddingLeft: 2 },
   titleIcon: { fontSize: 18, flexShrink: 0 },
-  titleName: { fontSize: 14, fontWeight: 700, color: 'var(--t-text)', fontFamily: 'monospace', wordBreak: 'break-all' as const },
-  bodyBadge: { fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)', flexShrink: 0 },
-  domainBadge: { fontSize: 10, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', flexShrink: 0 },
+  titleName: { fontSize: FONT.title, fontWeight: 700, color: 'var(--t-text)', fontFamily: 'monospace', wordBreak: 'break-all' as const },
+  bodyBadge: { fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)', flexShrink: 0 },
+  domainBadge: { fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', flexShrink: 0 },
 
-  tabBar: { display: 'flex', gap: 2, padding: '6px 16px 0', flexShrink: 0 },
-  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', cursor: 'pointer', color: 'var(--t-text4)', fontSize: 12, padding: '4px 10px 4px', fontWeight: 500 },
+  tabBar: { display: 'flex', overflowX: 'auto', gap: 2, padding: '6px 16px 0', flexShrink: 0 },
+  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', cursor: 'pointer', color: 'var(--t-text4)', fontSize: FONT.small, padding: '4px 10px 4px', fontWeight: 500 },
   tabActive: { color: 'var(--t-accent2)', borderBottom: '2px solid var(--t-accent)' },
 
   content: { flex: 1, overflowY: 'auto', padding: 16, borderTop: '1px solid var(--t-border)' },
 
   card: { background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8, padding: '12px 14px', marginBottom: 12 },
-  cardLabel: { fontSize: 11, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
+  cardLabel: { fontSize: FONT.small, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
 
-  propGrid: { display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 14px', fontSize: 12 },
+  propGrid: { display: 'grid', gridTemplateColumns: 'fit-content(45%) minmax(0, 1fr)', overflowWrap: 'anywhere', gap: '4px 14px', fontSize: FONT.body },
   propKey: { color: 'var(--t-accent)' },
-  propVal: { color: 'var(--t-text2)', fontFamily: 'monospace', fontSize: 11 },
+  propVal: { color: 'var(--t-text2)', fontFamily: 'monospace', fontSize: FONT.body },
 
-  ioRow: { display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0', borderBottom: '1px solid var(--t-line)', fontSize: 12 },
-  ioArrow: { fontSize: 10, color: 'var(--t-text4)', flexShrink: 0, width: 12 },
-  ioName: { fontFamily: 'monospace', fontSize: 11, color: 'var(--t-text2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  ioType: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-muted)', flexShrink: 0 },
-  ioRole: { fontSize: 9, padding: '1px 5px', borderRadius: 8, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', flexShrink: 0 },
-  mono: { fontFamily: 'monospace', fontSize: 11, color: 'var(--t-text2)' },
+  ioRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '4px 0', borderBottom: '1px solid var(--t-line)', fontSize: FONT.body },
+  ioArrow: { fontSize: FONT.caption, color: 'var(--t-text4)', flexShrink: 0, width: 12 },
+  ioName: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)', flex: '1 1 auto', overflowWrap: 'anywhere' },
+  ioType: { fontFamily: 'monospace', fontSize: FONT.small, color: 'var(--t-muted)', overflowWrap: 'anywhere' },
+  ioRole: { fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)', flexShrink: 0 },
+  mono: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)' },
 
   layerIndex: { color: 'var(--t-text4)' },
   layerVal: { display: 'flex', gap: 8, alignItems: 'center' },
-  layerActivation: { color: 'var(--t-ok)', fontSize: 11, fontFamily: 'monospace' },
-  tensorLink: { background: 'none', border: 'none', padding: 0, color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: 11, cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'var(--t-muted)' },
+  layerActivation: { color: 'var(--t-ok)', fontSize: FONT.body, fontFamily: 'monospace' },
+  tensorLink: { background: 'none', border: 'none', padding: 0, color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: FONT.body, cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'var(--t-muted)' },
   inlineTensorBtn: {
     display: 'flex', alignItems: 'center', gap: 3,
     background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-    color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: 11, textAlign: 'left' as const,
+    color: 'var(--t-accent)', fontFamily: 'monospace', fontSize: FONT.body, textAlign: 'left' as const,
   },
-  inlineTensorToggle: { fontSize: 9, color: 'var(--t-text4)', flexShrink: 0 },
+  inlineTensorToggle: { fontSize: FONT.caption, color: 'var(--t-text4)', flexShrink: 0 },
   inlineTensorExpanded: {
     gridColumn: 'span 2',
     margin: '4px 0 8px',
@@ -851,24 +852,24 @@ const styles: Record<string, React.CSSProperties> = {
 
   // Execution tab
   execMeta: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 },
-  timing: { fontSize: 12, color: 'var(--t-accent)', fontFamily: 'monospace', background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 6, padding: '3px 10px' },
-  warnBadge: { fontSize: 11, color: 'var(--t-warn)', background: 'var(--t-warn-bg)', border: '1px solid var(--t-node-warn-b)', borderRadius: 6, padding: '3px 10px' },
-  warnRow: { fontSize: 12, color: 'var(--t-warn)', padding: '3px 0', borderBottom: '1px solid var(--t-node-warn)' },
+  timing: { fontSize: FONT.body, color: 'var(--t-accent)', fontFamily: 'monospace', background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 6, padding: '3px 10px' },
+  warnBadge: { fontSize: FONT.body, color: 'var(--t-warn)', background: 'var(--t-warn-bg)', border: '1px solid var(--t-node-warn-b)', borderRadius: 6, padding: '3px 10px' },
+  warnRow: { fontSize: FONT.body, color: 'var(--t-warn)', padding: '3px 0', borderBottom: '1px solid var(--t-node-warn)' },
 
   // Tensor value display
   tvRow: { marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--t-line)' },
   tvHeader: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 },
-  tvName: { fontFamily: 'monospace', fontSize: 12, fontWeight: 600 },
-  tvMeta: { fontSize: 10, color: 'var(--t-muted)' },
-  tvNull: { fontSize: 11, color: 'var(--t-err)', fontStyle: 'italic' },
-  tvEmpty: { fontSize: 11, color: 'var(--t-muted)', fontFamily: 'monospace' },
+  tvName: { fontFamily: 'monospace', fontSize: FONT.body, fontWeight: 600 },
+  tvMeta: { fontSize: FONT.caption, color: 'var(--t-muted)' },
+  tvNull: { fontSize: FONT.body, color: 'var(--t-err)', fontStyle: 'italic' },
+  tvEmpty: { fontSize: FONT.body, color: 'var(--t-muted)', fontFamily: 'monospace' },
   tvBig: { fontFamily: 'monospace', fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' },
   tvGrid: { display: 'grid', gap: 2 },
   tvRowBlock: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 4 },
-  tvRowLabel: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-muted)', flexShrink: 0, minWidth: 24, paddingTop: 2 },
-  tvMore: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, fontSize: 10, color: 'var(--t-muted)' },
-  tvMoreBtn: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 10, color: 'var(--t-accent)' },
-  tvCell: { fontFamily: 'monospace', fontSize: 10, padding: '2px 4px', background: 'var(--t-surface)', borderRadius: 3, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  tvChips: { display: 'grid', gap: 3, flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: 10 },
-  tvChip: { fontFamily: 'monospace', fontSize: 10, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4, textAlign: 'right', whiteSpace: 'nowrap' },
+  tvRowLabel: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)', flexShrink: 0, minWidth: 24, paddingTop: 2 },
+  tvMore: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, fontSize: FONT.caption, color: 'var(--t-muted)' },
+  tvMoreBtn: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: FONT.caption, color: 'var(--t-accent)' },
+  tvCell: { fontFamily: 'monospace', fontSize: FONT.small, padding: '2px 4px', background: 'var(--t-surface)', borderRadius: 3, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  tvChips: { display: 'grid', gap: 3, flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: FONT.small },
+  tvChip: { fontFamily: 'monospace', fontSize: FONT.small, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4, textAlign: 'right', whiteSpace: 'nowrap' },
 };

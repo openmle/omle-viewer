@@ -1,0 +1,28 @@
+button.copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 5px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--t-text3);
+  cursor: pointer;
+}
+
+button.copy-button:disabled { opacity: 0.45; cursor: default; }
+button.copy-button:enabled:is(:hover, :focus-visible) {
+  background: var(--t-hover);
+  color: var(--t-accent);
+}
+button.copy-button[data-status="copied"]:enabled { color: var(--t-ok); }
+button.copy-button[data-status="failed"]:enabled { color: var(--t-err); }
+.copy-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@container (max-width: 690px) {
+  .copy-caption { display: none; }
+}

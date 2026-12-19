@@ -9,10 +9,37 @@ import {
   getOutputPortPos,
   getInputPortPos,
   buildGraphData,
+  graphView,
   DIM,
 } from './layout.js';
 import type { GEdge, GNode } from './layout.js';
 import type { Node } from '@openmle/omle';
+
+describe('graphView', () => {
+  test('small graphs stay at natural size', () => {
+    const bbox = { w: 420, h: 320 };
+    expect(graphView(bbox, 800, 600).scale).toBe(1);
+  });
+
+  test('fitting a graph counts its layout padding only once', () => {
+    // 900 units of cards have 810 screen pixels after toolbar and right margins.
+    const bbox = { w: 900 + 2 * DIM.PADDING, h: 300 };
+    expect(graphView(bbox, 882, 500).scale).toBeCloseTo(0.9);
+  });
+
+  test.each([{ w: 3400, h: 300 }, { w: 500, h: 4200 }])(
+    'wide and tall graphs fit fully inside the canvas ($w × $h)',
+    bbox => {
+      const { tx, ty, scale } = graphView(bbox, 800, 600);
+      expect(scale).toBeGreaterThan(0);
+      expect(scale).toBeLessThan(0.8);
+      expect(tx + DIM.PADDING * scale).toBeGreaterThanOrEqual(56 - 1e-6);
+      expect(ty + DIM.PADDING * scale).toBeGreaterThanOrEqual(16 - 1e-6);
+      expect(tx + (bbox.w - DIM.PADDING) * scale).toBeLessThanOrEqual(784 + 1e-6);
+      expect(ty + (bbox.h - DIM.PADDING) * scale).toBeLessThanOrEqual(584 + 1e-6);
+    },
+  );
+});
 
 // ── getBodyType ───────────────────────────────────────────────────────────────
 
@@ -197,6 +224,14 @@ describe('getInputPortPos', () => {
 // ── buildGraphData ────────────────────────────────────────────────────────────
 
 describe('buildGraphData', () => {
+  test('terminals share a width that grows for long names and remains bounded', () => {
+    const short = { name: 'x' };
+    const long = { name: 'prediction_with_a_very_long_suffix' };
+    const { nodes } = buildGraphData({ inputs: [short, long], outputs: [short] }, null, new Set(), []);
+    expect(nodes.get('input:x')!.w).toBe(DIM.TERMINAL_W);
+    expect(nodes.get('output:x')!.w).toBeLessThan(DIM.TERMINAL_W);
+  });
+
   test('empty model produces no nodes or edges', () => {
     const { nodes, edges } = buildGraphData({}, null, new Set(), []);
     expect(nodes.size).toBe(0);

@@ -4,6 +4,8 @@
 import React from 'react';
 import type { Clustering } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
+import { useTheme } from '../../ThemeContext.tsx';
+import { darkHeatColor } from '../shared/heatColor.ts';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
@@ -34,7 +36,7 @@ function colMinMax(data: number[], nRows: number, nCols: number): { min: number;
   });
 }
 
-function heatColor(t: number): string {
+function lightHeatColor(t: number): string {
   // t in [0,1]: 0 = cool blue, 0.5 = neutral, 1 = warm red
   const clamped = Math.max(0, Math.min(1, t));
   if (clamped < 0.5) {
@@ -48,6 +50,8 @@ function heatColor(t: number): string {
 
 export function ClusteringDetailViewer({ nodeName, clustering, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
+  const { theme } = useTheme();
+  const heatColor = theme === 'dark' ? darkHeatColor : lightHeatColor;
   const { inferenceSteps, inferenceStepIdx, model } = state;
 
   const isPrototype = !!clustering.prototype;
@@ -236,7 +240,7 @@ export function ClusteringDetailViewer({ nodeName, clustering, featureNames = []
                         const range = mm ? mm.max - mm.min : 0;
                         const t = mm && range > 0 ? (v - mm.min) / range : 0.5;
                         return (
-                          <td key={fi} style={{ ...s.td, ...s.tdVal, background: heatColor(t), color: 'var(--t-text3)' }}>
+                          <td key={fi} style={{ ...s.td, ...s.tdVal, background: heatColor(t), color: theme === 'dark' ? 'var(--t-text)' : 'var(--t-text3)' }}>
                             {fmt(v)}
                           </td>
                         );
@@ -286,7 +290,7 @@ export function ClusteringDetailViewer({ nodeName, clustering, featureNames = []
 // Distinct pastel colors for mixture weight segments
 function clusterColor(ci: number, total: number): string {
   const hue = Math.round((ci / Math.max(total, 1)) * 360);
-  return `hsl(${hue}, 55%, 55%)`;
+  return `hsl(${hue}, 55%, var(--t-series-lightness, 55%))`;
 }
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -315,7 +319,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   weightSegment: {
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    fontSize: 9, color: '#fff', fontWeight: 600, minWidth: 0, overflow: 'hidden',
+    fontSize: 9, color: 'var(--t-on-accent)', fontWeight: 600, minWidth: 0, overflow: 'hidden',
     background: 'var(--t-frame)', transition: 'width 0.2s',
   },
   weightLabel: { whiteSpace: 'nowrap', textShadow: '0 1px 2px rgba(0,0,0,0.4)' },

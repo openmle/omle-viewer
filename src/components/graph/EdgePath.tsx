@@ -1,15 +1,17 @@
 // SVG cubic-bezier edge renderer with hover tooltip.
 
+import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
 import ReactDOM from 'react-dom';
 import type { GEdge, GNode } from './layout.ts';
-import { getOutputPortPos, getInputPortPos } from './layout.ts';
+import { CHAR_W, getOutputPortPos, getInputPortPos } from './layout.ts';
 
 interface EdgePathProps {
   edge: GEdge;
   nodes: Map<string, GNode>;
   direction?: 'LR' | 'TB';
   hovered: boolean;
+  adjacent: boolean;
   selected: boolean;
   dimmed: boolean;
   inferenceRole?: 'input' | 'output' | 'done';
@@ -21,7 +23,6 @@ const COLOR = {
   default: 'var(--t-edge)',
   selected: 'var(--t-edge-sel)',
   hovered: 'var(--t-edge-hov)',
-  dim: 'var(--t-edge-dim)',
   inferenceInput: 'var(--t-edge-in)',
   inferenceOutput: 'var(--t-edge-out)',
   inferenceDone: 'var(--t-edge-done)',
@@ -29,7 +30,7 @@ const COLOR = {
   labelHover: 'var(--t-text3)',
 } as const;
 
-export function EdgePath({ edge, nodes, direction = 'LR', hovered, selected, dimmed, inferenceRole, onHover, onLeave }: EdgePathProps) {
+export function EdgePath({ edge, nodes, direction = 'LR', hovered, adjacent, selected, dimmed, inferenceRole, onHover, onLeave }: EdgePathProps) {
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number } | null>(null);
 
   const from = getOutputPortPos(edge.fromId, edge.fromPortName, nodes, direction);
@@ -52,18 +53,21 @@ export function EdgePath({ edge, nodes, direction = 'LR', hovered, selected, dim
   const strokeColor = inferenceRole === 'input' ? COLOR.inferenceInput
     : inferenceRole === 'output' ? COLOR.inferenceOutput
     : inferenceRole === 'done' ? COLOR.inferenceDone
-    : selected ? COLOR.selected
+    : selected || adjacent ? COLOR.selected
     : hovered ? COLOR.hovered
     : COLOR.default;
-  const strokeOpacity = dimmed ? 0.12 : 1;
-  const strokeWidth = inferenceRole === 'input' || inferenceRole === 'output' ? 1.8
-    : selected ? 1.5
+  const strokeOpacity = dimmed && !adjacent ? 'var(--t-edge-dim-opacity)' : 1;
+  const strokeWidth = adjacent ? (selected ? 2.5 : 2)
+    : inferenceRole === 'input' || inferenceRole === 'output' ? 1.8
+    : selected ? 'var(--t-edge-selected-width, 1.5)'
     : hovered ? 1.3
     : 1.5;
 
   // Midpoint for label
   const mx = (from.x + to.x) / 2;
   const my = (from.y + to.y) / 2;
+  const labelChars = direction === 'TB' ? 24
+    : Math.max(4, Math.min(24, Math.floor((to.x - from.x - 12) / CHAR_W.type)));
 
   const handleMouseEnter = (e: React.MouseEvent<SVGGElement>) => {
     setTooltipPos({ x: e.clientX, y: e.clientY });
@@ -75,12 +79,14 @@ export function EdgePath({ edge, nodes, direction = 'LR', hovered, selected, dim
   };
 
   return (
-    <g onMouseEnter={handleMouseEnter} onMouseMove={handleMouseMove} onMouseLeave={() => { setTooltipPos(null); onLeave(); }}>
+    <g className="graph-edge" onMouseEnter={handleMouseEnter} onMouseMove={handleMouseMove} onMouseLeave={() => { setTooltipPos(null); onLeave(); }}>
       {/* Wider invisible hit area */}
       <path d={path} fill="none" stroke="transparent" strokeWidth={12} style={{ cursor: 'default' }} />
 
       {/* Visible edge */}
       <path
+        className="edge-line"
+        data-adjacent={adjacent || undefined}
         d={path}
         fill="none"
         stroke={strokeColor}
@@ -96,10 +102,10 @@ export function EdgePath({ edge, nodes, direction = 'LR', hovered, selected, dim
       {(hovered || selected) && (
         <text x={mx} y={my - 6} textAnchor="middle"
           fill={hovered ? COLOR.labelHover : COLOR.label}
-          fontSize={9} fontFamily="monospace"
+          fontSize={FONT.caption} fontFamily="monospace"
           style={{ pointerEvents: 'none' }}
         >
-          {truncate(edge.valueName, 24)}
+          {truncate(edge.valueName, labelChars)}
         </text>
       )}
 
@@ -112,7 +118,7 @@ export function EdgePath({ edge, nodes, direction = 'LR', hovered, selected, dim
   );
 }
 
-function Arrow({ x, y, color, opacity, direction }: { x: number; y: number; color: string; opacity: number; direction: 'LR' | 'TB' }) {
+function Arrow({ x, y, color, opacity, direction }: { x: number; y: number; color: string; opacity: number | string; direction: 'LR' | 'TB' }) {
   const points = direction === 'TB'
     ? `${x},${y} ${x - 3},${y - 6} ${x + 3},${y - 6}`
     : `${x},${y} ${x - 6},${y - 3} ${x - 6},${y + 3}`;
@@ -161,10 +167,10 @@ function EdgeTooltip({ x, y, edge }: { x: number; y: number; edge: GEdge }) {
     }}>
       {lines.map((ln, i) => (
         <div key={i} style={{ display: 'flex', gap: 10, lineHeight: '18px' }}>
-          <span style={{ fontFamily: 'monospace', fontSize: 10, color: 'var(--t-text4)', width: 46, flexShrink: 0 }}>
+          <span style={{ fontFamily: 'monospace', fontSize: FONT.small, color: 'var(--t-text4)', width: 46, flexShrink: 0 }}>
             {ln.label}
           </span>
-          <span style={{ fontFamily: 'monospace', fontSize: 10, color: 'var(--t-text2)', wordBreak: 'break-all' }}>
+          <span style={{ fontFamily: 'monospace', fontSize: FONT.small, color: 'var(--t-text2)', wordBreak: 'break-all' }}>
             {ln.value}
           </span>
         </div>
@@ -174,5 +180,7 @@ function EdgeTooltip({ x, y, edge }: { x: number; y: number; edge: GEdge }) {
 }
 
 function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+  if (s.length <= max) return s;
+  const start = Math.floor(max / 2);
+  return s.slice(0, start) + '…' + s.slice(start + 1 - max);
 }

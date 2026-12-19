@@ -1,17 +1,19 @@
-import React, { useState, useMemo } from 'react';
+import { FONT } from './typography.ts';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { modelFeatures, type ModelFeature } from '../modelFeatures.ts';
 
 declare const __APP_VERSION__: string;
 import type { Feature, InputSpec } from '@openmle/omle';
 import { useApp } from '../App.tsx';
+import { VerificationIcon } from './views/VerificationView.tsx';
 import { useTheme } from '../ThemeContext.tsx';
 import type { Selection } from '../state.ts';
 import { OMLEIconHtml, TreeEnsembleIconHtml, NeuralNetworkIconHtml } from './shared/OMLEIcon.tsx';
 
 const EMPTY_INPUTS: InputSpec[] = [];
-const EMPTY_FEATURES: Feature[] = [];
 
 export function Sidebar() {
-  const { state, dispatch, loadFile } = useApp();
+  const { state, dispatch, loadFile, verification } = useApp();
   const { model, fileName, selection } = state;
   const { theme, toggleTheme } = useTheme();
 
@@ -31,7 +33,7 @@ export function Sidebar() {
   });
 
   const inputs = model?.inputs ?? EMPTY_INPUTS;
-  const allFeatures = model?.model_schema?.features ?? EMPTY_FEATURES;
+  const allFeatures = useMemo(() => modelFeatures(model), [model]);
   const { byInput: featuresByInput, orphans: orphanFeatures } = useMemo(
     () => groupFeaturesByInput(inputs, allFeatures),
     [inputs, allFeatures],
@@ -142,9 +144,9 @@ export function Sidebar() {
         )}
 
         {/* Targets */}
-        {(model.model_schema?.targets?.length ?? 0) > 0 && (
-          <NavSection label="Targets" count={model.model_schema!.targets!.length}>
-            {model.model_schema!.targets!.map((t, i) => (
+        {(model.targets?.length ?? 0) > 0 && (
+          <NavSection label="Targets" count={model.targets!.length}>
+            {model.targets!.map((t, i) => (
               <NavItem
                 key={t.name}
                 label={t.name}
@@ -231,12 +233,13 @@ export function Sidebar() {
 
         {/* Verification */}
         {(model.verification?.cases?.length ?? 0) > 0 && (
-          <NavSection label="Verification" count={model.verification!.cases!.length}>
+          <NavSection label="Verification" count={model.verification!.cases!.length}
+            revealId={selection?.kind === 'verification' ? selection.id : undefined}>
             {model.verification!.cases!.map((c, i) => (
               <NavItem
                 key={i}
-                label={c.description ?? `Case ${i}`}
-                icon="✓"
+                label={c.description || `Case ${i + 1}`}
+                icon={<VerificationIcon result={verification.results[i]} />}
                 active={isSelected('verification', String(i))}
                 onClick={() => select({ kind: 'verification', id: String(i), index: i })}
               />
@@ -339,24 +342,14 @@ function expandFeaturesToItems(entries: IndexedFeature[]): ExpandedFeatureItem[]
 
 function groupFeaturesByInput(
   inputs: InputSpec[],
-  features: Feature[],
+  features: ModelFeature[],
 ): { byInput: Map<string, IndexedFeature[]>; orphans: IndexedFeature[] } {
   const inputNames = new Set(inputs.map(inp => inp.name));
   const byInput = new Map<string, IndexedFeature[]>();
   const orphans: IndexedFeature[] = [];
 
-  features.forEach((f, globalIndex) => {
-    let matched: string | null = null;
-    if (f.source && inputNames.has(f.source)) {
-      matched = f.source;
-    } else if (!f.source && f.name && inputNames.has(f.name)) {
-      matched = f.name;
-    } else if (f.range?.prefix && inputNames.has(f.range.prefix)) {
-      matched = f.range.prefix;
-    } else if (inputs.length === 1) {
-      // Single-input model: assign all unmatched features to the only input.
-      matched = inputs[0].name;
-    }
+  features.forEach(({ feature: f, source }, globalIndex) => {
+    const matched: string | null = inputNames.has(source) ? source : null;
     const entry: IndexedFeature = { feature: f, globalIndex };
     if (matched) {
       const arr = byInput.get(matched) ?? [];
@@ -377,6 +370,7 @@ function FeatureNavItem({
   return (
     <button
       style={{ ...styles.featureItem, ...(active ? styles.featureItemActive : {}) }}
+      aria-current={active || undefined}
       onClick={onClick}
       title={label}
     >
@@ -387,13 +381,28 @@ function FeatureNavItem({
 }
 
 function NavSection({
-  label, count, children,
-}: { label: string; count: number; children: React.ReactNode }) {
+  label, count, children, revealId,
+}: { label: string; count: number; children: React.ReactNode; revealId?: string }) {
   const [open, setOpen] = useState(true);
+  const section = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (revealId !== undefined) setOpen(true);
+  }, [revealId]);
+  useEffect(() => {
+    if (!open || revealId === undefined) return;
+    // Scroll only the outline, including when the viewer is embedded in a notebook.
+    const nav = section.current?.closest('nav');
+    const item = section.current?.querySelector('[aria-current="true"]');
+    if (!nav || !item) return;
+    const bounds = nav.getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    if (row.top < bounds.top) nav.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) nav.scrollTop += row.bottom - bounds.bottom;
+  }, [open, revealId]);
   return (
-    <div style={styles.section}>
+    <div ref={section} style={styles.section}>
       <button style={styles.sectionHeader} onClick={() => setOpen(o => !o)}>
-        <span style={{ opacity: 0.5, fontSize: 10 }}>{open ? '▾' : '▸'}</span>
+        <span style={{ opacity: 0.5, fontSize: FONT.caption }}>{open ? '▾' : '▸'}</span>
         <span style={styles.sectionLabel}>{label}</span>
         <span style={styles.sectionCount}>{count}</span>
       </button>
@@ -412,6 +421,7 @@ function NavItem({
   return (
     <button
       style={{ ...styles.navItem, ...(active ? styles.navItemActive : {}) }}
+      aria-current={active || undefined}
       onClick={onClick}
       title={label}
     >
@@ -473,7 +483,7 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: 4,
     padding: '12px 14px 8px',
-    fontSize: 11,
+    fontSize: FONT.small,
     fontWeight: 700,
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
@@ -503,7 +513,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   fileName: {
     flex: 1,
-    fontSize: 12,
+    fontSize: FONT.body,
     fontFamily: 'monospace',
     color: 'var(--t-text2)',
     overflow: 'hidden',
@@ -531,16 +541,16 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 6,
     width: '100%',
     padding: '4px 10px',
-    background: 'none',
+    background: 'var(--nav-row-bg, none)',
     border: 'none',
     cursor: 'pointer',
     color: 'var(--t-text3)',
-    fontSize: 11,
+    fontSize: FONT.small,
     textAlign: 'left',
   },
   sectionLabel: { flex: 1, fontWeight: 600, letterSpacing: '0.04em' },
   sectionCount: {
-    fontSize: 10,
+    fontSize: FONT.caption,
     color: 'var(--t-text4)',
     background: 'var(--t-surface)',
     padding: '1px 5px',
@@ -553,11 +563,11 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 6,
     width: '100%',
     padding: '4px 12px 4px 20px',
-    background: 'none',
+    background: 'var(--nav-row-bg, none)',
     border: 'none',
     cursor: 'pointer',
     color: 'var(--t-text2)',
-    fontSize: 12,
+    fontSize: FONT.body,
     textAlign: 'left',
     transition: 'background 0.1s',
     overflow: 'hidden',
@@ -573,10 +583,10 @@ const styles: Record<string, React.CSSProperties> = {
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
-  mono: { fontFamily: 'monospace', fontSize: 11 },
-  chevron: { flexShrink: 0, fontSize: 10, color: 'var(--t-text4)', padding: '0 2px', lineHeight: 1 },
+  mono: { fontFamily: 'monospace', fontSize: FONT.body },
+  chevron: { flexShrink: 0, fontSize: FONT.caption, color: 'var(--t-text4)', padding: '0 2px', lineHeight: 1 },
   badge: {
-    fontSize: 9,
+    fontSize: FONT.caption,
     color: 'var(--t-accent)',
     background: 'var(--t-chip)',
     padding: '1px 5px',
@@ -585,7 +595,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   moreLabel: {
     padding: '2px 20px',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'var(--t-text4)',
     fontStyle: 'italic',
   },
@@ -595,11 +605,11 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 5,
     width: '100%',
     padding: '3px 12px 3px 32px',
-    background: 'none',
+    background: 'var(--nav-row-bg, none)',
     border: 'none',
     cursor: 'pointer',
     color: 'var(--t-text3)',
-    fontSize: 11,
+    fontSize: FONT.body,
     textAlign: 'left' as const,
     overflow: 'hidden',
   },
@@ -609,7 +619,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   featureIcon: {
     flexShrink: 0,
-    fontSize: 10,
+    fontSize: FONT.caption,
     width: 14,
     textAlign: 'center' as const,
     color: 'var(--t-text4)',
@@ -623,7 +633,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   featureMore: {
     padding: '2px 12px 2px 32px',
-    fontSize: 10,
+    fontSize: FONT.caption,
     color: 'var(--t-muted)',
     fontStyle: 'italic',
   },
@@ -639,7 +649,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 5,
     background: 'var(--t-surface)',
     color: 'var(--t-text3)',
-    fontSize: 12,
+    fontSize: FONT.body,
     cursor: 'pointer',
     border: '1px solid var(--t-frame)',
   },

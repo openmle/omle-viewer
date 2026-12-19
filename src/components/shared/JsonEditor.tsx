@@ -1,3 +1,4 @@
+import { FONT } from '../typography.ts';
 import React, { useState, useCallback } from 'react';
 
 // ── Path-based immutable update ───────────────────────────────────────────────
@@ -230,7 +231,7 @@ export function JsonEditor({
 const s: Record<string, React.CSSProperties> = {
   root: {
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'var(--t-text2)',
     lineHeight: 1.7,
   },
@@ -257,7 +258,7 @@ const s: Record<string, React.CSSProperties> = {
   },
   inlineInput: {
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     background: 'var(--t-input)',
     border: '1px solid var(--t-accent)',
     borderRadius: 3,
@@ -287,7 +288,7 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     cursor: 'pointer',
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'inherit',
     lineHeight: 'inherit',
   },
@@ -299,7 +300,7 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     cursor: 'pointer',
     fontFamily: 'monospace',
-    fontSize: 11,
+    fontSize: FONT.small,
     color: 'inherit',
     lineHeight: 'inherit',
   },

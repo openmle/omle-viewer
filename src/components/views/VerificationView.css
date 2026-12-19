@@ -1,0 +1,77 @@
+.runtime-report {
+  background: var(--t-surface);
+  border: 1px solid var(--t-frame);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  color: var(--t-text2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.runtime-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px -4px 5px 0;
+  color: var(--t-text4);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.runtime-report button {
+  font-size: 12px;
+  border: 1px solid var(--t-frame);
+  border-radius: 5px;
+  padding: 3px 8px;
+  background: var(--t-accent-bg);
+  color: var(--t-accent2);
+  cursor: pointer;
+}
+
+.runtime-heading button {
+  font-size: 17px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--t-text3);
+  border-color: transparent;
+  background: transparent;
+}
+.runtime-report button:hover:enabled { color: var(--t-accent); border-color: var(--t-accent); }
+.runtime-report button:disabled { cursor: default; opacity: .5; }
+.runtime-status, .runtime-row { display: flex; align-items: baseline; gap: 7px; }
+.runtime-status { font-weight: 600; flex-wrap: wrap; }
+.runtime-duration {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-text3);
+  white-space: nowrap;
+}
+.runtime-case { border-top: 1px solid var(--t-line); padding-top: 6px; margin-top: 6px; }
+.runtime-row .runtime-link {
+  min-width: 0;
+  padding: 2px 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+.runtime-link:hover, .runtime-link:focus-visible { text-decoration: underline; }
+.runtime-details { margin-top: 6px; }
+.runtime-details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.runtime-diff, .runtime-error { margin: 8px 0; font-size: 12px; }
+.runtime-error { color: var(--t-warn); }
+.runtime-diff code { color: var(--t-text); }
+.runtime-cell {
+  background: var(--t-canvas);
+  padding: 7px 9px;
+  border-radius: 5px;
+  margin: 6px 0;
+  color: var(--t-text3);
+}
+.runtime-cell dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin-top: 5px; }
+.runtime-cell dd { font-family: monospace; color: var(--t-text); text-align: right; }
+.runtime-cell .runtime-actual { color: var(--t-err); font-weight: 600; }

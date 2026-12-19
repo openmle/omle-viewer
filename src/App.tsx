@@ -6,7 +6,10 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { CenterPanel } from './components/CenterPanel.tsx';
 import { Inspector } from './components/Inspector.tsx';
 import { BottomPanel } from './components/BottomPanel.tsx';
+import { useRuntimeVerification } from './useRuntimeVerification.ts';
 import { useIsNarrow } from './useIsNarrow.ts';
+import { loadLayout, saveLayout } from './layoutPreference.ts';
+import { prettyJson } from './copyJson.ts';
 import { fetchModelBytes, fileNameFromUrl, sniffFormat } from './modelUrl.ts';
 
 // Page query parameter naming a model link to load. Not "url": Vite's dev
@@ -17,6 +20,7 @@ const MODEL_URL_PARAM = 'model';
 
 interface AppContextValue {
   state: AppState;
+  verification: ReturnType<typeof useRuntimeVerification>;
   dispatch: React.Dispatch<Action>;
   loadFile: (file: File) => Promise<void>;
   loadUrl: (url: string) => Promise<string | null>;  // returns error message or null on success
@@ -38,14 +42,18 @@ export default function App({ initialModelJson, widgetMode = false }: {
   initialModelJson?: string;
   widgetMode?: boolean;
 } = {}) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(reducer, initialState, initial => ({ ...initial, ...loadLayout() }));
+  const verification = useRuntimeVerification(state.model, dispatch);
 
   const addLog = useCallback((level: LogEntry['level'], message: string) => {
     dispatch({ type: 'ADD_LOG', entry: { level, message } });
   }, []);
 
   // Load model passed in from the widget host (e.g. Jupyter)
+  const lastWidgetJson = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (initialModelJson === lastWidgetJson.current) return;
+    lastWidgetJson.current = initialModelJson;
     if (!initialModelJson) return;
     try {
       const model = fromJSON(initialModelJson);
@@ -80,16 +88,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
       : fromProtoBinary(buf);
     const validation = validate(model);
     dispatch({ type: 'LOAD_MODEL', model, fileName: name, validation, fileSize: buf.byteLength });
-
-    if (validation.valid) {
-      addLog('success', `Loaded ${name} — ${model.nodes?.length ?? 0} nodes, ${model.tensor_entries?.length ?? 0} tensors`);
-    } else {
-      addLog('warn', `Loaded ${name} with ${validation.errors.length} validation error(s)`);
-      for (const err of validation.errors.slice(0, 5)) {
-        addLog('error', `[${err.path}] ${err.message}`);
-      }
-    }
-  }, [addLog]);
+  }, []);
 
   const loadFile = useCallback(async (file: File) => {
     try {
@@ -141,20 +140,12 @@ export default function App({ initialModelJson, widgetMode = false }: {
       const validation = validate(model);
       const byteSize = new Blob([text]).size;
       dispatch({ type: 'LOAD_MODEL', model, fileName: 'model.json', validation, fileSize: byteSize, fileSizeEstimated: true });
-      if (validation.valid) {
-        addLog('success', `Loaded model from JSON — ${model.nodes?.length ?? 0} nodes, ${model.tensor_entries?.length ?? 0} tensors`);
-      } else {
-        addLog('warn', `Loaded model from JSON with ${validation.errors.length} validation error(s)`);
-        for (const err of validation.errors.slice(0, 5)) {
-          addLog('error', `[${err.path}] ${err.message}`);
-        }
-      }
       setModelParam(null);
       return null;
     } catch (e) {
       return (e as Error).message;
     }
-  }, [addLog, setModelParam]);
+  }, [setModelParam]);
 
   const runInference = useCallback((overrideJson?: string) => {
     const { model, inferenceInputJson } = state;
@@ -178,16 +169,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
       const engine = new Engine(model);
       const { output, steps } = engine.runWithSteps(rawInputs);
-      // Convert TypedArrays to plain arrays so JSON.stringify produces readable output
-      const serializable: Record<string, unknown> = {};
-      for (const [name, td] of Object.entries(output)) {
-        serializable[name] = {
-          dtype: td.dtype,
-          shape: td.shape,
-          data: Array.from(td.data as Iterable<unknown>),
-        };
-      }
-      dispatch({ type: 'SET_INFERENCE_OUTPUT', json: JSON.stringify(serializable, null, 2) });
+      dispatch({ type: 'SET_INFERENCE_OUTPUT', json: prettyJson(output) });
       dispatch({ type: 'SET_INFERENCE_STEPS', steps });
       addLog('success', `Inference completed — ${steps.length} steps`);
     } catch (e) {
@@ -199,7 +181,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
   }, [state, addLog]);
 
   return (
-    <AppContext.Provider value={{ state, dispatch, loadFile, loadUrl, loadJson, runInference }}>
+    <AppContext.Provider value={{ state, verification, dispatch, loadFile, loadUrl, loadJson, runInference }}>
       <Layout widgetMode={widgetMode} />
     </AppContext.Provider>
   );
@@ -209,41 +191,63 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
 function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   const { state, dispatch } = useApp();
-  const { sidebarWidth, inspectorWidth, bottomHeight } = state;
+  const { sidebarWidth, inspectorWidth, bottomHeight, bottomTab } = state;
+  const [dragging, setDragging] = useState(false);
 
-  const isDraggingSidebar = useRef(false);
-  const isDraggingInspector = useRef(false);
-  const isDraggingBottom = useRef(false);
+  useEffect(() => {
+    if (!dragging) saveLayout({ sidebarWidth, inspectorWidth, bottomHeight, bottomTab });
+  }, [dragging, sidebarWidth, inspectorWidth, bottomHeight, bottomTab]);
 
-  const startDrag = (
-    ref: React.MutableRefObject<boolean>,
-    onMove: (delta: number) => void,
-  ) => (e: React.MouseEvent) => {
+  const startDrag = (panel: 'sidebar' | 'inspector' | 'bottom') => (e: React.MouseEvent) => {
     e.preventDefault();
-    ref.current = true;
+    setDragging(true);
+    // CSS can shrink a restored panel to fit a smaller window. Start at its visible size.
+    const handle = e.currentTarget;
+    const element = panel === 'sidebar' ? handle.previousElementSibling : handle.nextElementSibling;
+    const { width, height } = element!.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
     const onMouseMove = (ev: MouseEvent) => {
-      if (!ref.current) return;
-      onMove(ref === isDraggingBottom ? ev.clientY - startY : ev.clientX - startX);
+      if (panel === 'bottom') dispatch({ type: 'RESIZE_BOTTOM', height: height + startY - ev.clientY });
+      else if (panel === 'sidebar') dispatch({ type: 'RESIZE_SIDEBAR', width: width + ev.clientX - startX });
+      else dispatch({ type: 'RESIZE_INSPECTOR', width: width + startX - ev.clientX });
     };
     const onMouseUp = () => {
-      ref.current = false;
+      setDragging(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onMouseUp);
     };
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
   };
-
-  const _sidebarDelta = 0;
-  const _inspectorDelta = 0;
-  const _bottomDelta = 0;
 
   // Below the breakpoint the two side panels stop being columns and become
   // overlay drawers, closed by default, so the graph gets the whole width.
   const isNarrow = useIsNarrow();
   const [drawer, setDrawer] = useState<'sidebar' | 'inspector' | null>(null);
+  const [maximized, setMaximized] = useState(false);
+  const hidePanels = maximized && !!state.model;
+  const hidden = hidePanels ? { display: 'none' } : undefined;
+  const showInspector = () => {
+    setMaximized(false);
+    if (isNarrow) setDrawer('inspector');
+  };
+  const center = (
+    <CenterPanel
+      maximized={hidePanels}
+      onToggleMaximize={() => setMaximized(value => !value)}
+      drawerOpen={!!drawer}
+      showInspector={showInspector}
+    />
+  );
+
+  useEffect(() => { setMaximized(false); }, [state.model]);
+
+  useEffect(() => {
+    if (state.verificationDebug) setDrawer(null);
+  }, [state.verificationDebug]);
 
   // Leaving a drawer open while the window grows back would leave a panel
   // floating over the restored three-column layout.
@@ -256,7 +260,7 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
         style={{ ...styles.root, flexDirection: 'column', width: '100%',
                  ...(widgetMode ? { height: '100%' } : null) }}
       >
-        <div style={styles.mobileBar}>
+        <div style={{ ...styles.mobileBar, ...hidden }}>
           <button
             style={{ ...styles.mobileBtn, ...(drawer === 'sidebar' ? styles.mobileBtnOn : null) }}
             onClick={() => setDrawer(d => (d === 'sidebar' ? null : 'sidebar'))}
@@ -273,13 +277,13 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
 
         <div style={styles.centerColumn}>
           <div style={styles.centerPanel}>
-            <CenterPanel />
+            {center}
           </div>
           {/* The drag handle is pointless on touch, so the bottom panel keeps a
               fixed share of the viewport rather than a pixel height that was
               chosen for a desktop window. */}
-          <div style={{ ...styles.bottomPanel, height: '38%' }}>
-            <BottomPanel />
+          <div style={{ ...styles.bottomPanel, height: '38%', ...hidden }}>
+            <BottomPanel showInspector={showInspector} />
           </div>
         </div>
 
@@ -304,47 +308,41 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   return (
     <div style={{ ...styles.root, height: widgetMode ? '100%' : '100vh', width: widgetMode ? '100%' : '100vw' }}>
       {/* Left sidebar */}
-      <div style={{ ...styles.sidebar, width: sidebarWidth }}>
+      <div style={{ ...styles.sidebar, width: sidebarWidth, ...hidden }}>
         <Sidebar />
       </div>
 
       {/* Sidebar resize handle */}
       <div
-        style={styles.handleV}
-        onMouseDown={startDrag(isDraggingSidebar, delta => {
-          dispatch({ type: 'RESIZE_SIDEBAR', width: sidebarWidth + delta });
-        })}
+        style={{ ...styles.handleV, ...hidden }}
+        onMouseDown={startDrag('sidebar')}
       />
 
       {/* Center + bottom */}
-      <div style={styles.centerColumn}>
+      <div style={{ ...styles.centerColumn, minWidth: 272 }}>
         <div style={styles.centerPanel}>
-          <CenterPanel />
+          {center}
         </div>
 
         {/* Bottom resize handle */}
         <div
-          style={styles.handleH}
-          onMouseDown={startDrag(isDraggingBottom, delta => {
-            dispatch({ type: 'RESIZE_BOTTOM', height: bottomHeight - delta });
-          })}
+          style={{ ...styles.handleH, ...hidden }}
+          onMouseDown={startDrag('bottom')}
         />
 
-        <div style={{ ...styles.bottomPanel, height: bottomHeight }}>
-          <BottomPanel />
+        <div style={{ ...styles.bottomPanel, height: bottomHeight, maxHeight: '60%', ...hidden }}>
+          <BottomPanel showInspector={showInspector} />
         </div>
       </div>
 
       {/* Inspector resize handle */}
       <div
-        style={styles.handleV}
-        onMouseDown={startDrag(isDraggingInspector, delta => {
-          dispatch({ type: 'RESIZE_INSPECTOR', width: inspectorWidth - delta });
-        })}
+        style={{ ...styles.handleV, ...hidden }}
+        onMouseDown={startDrag('inspector')}
       />
 
       {/* Right inspector */}
-      <div style={{ ...styles.inspector, width: inspectorWidth }}>
+      <div style={{ ...styles.inspector, width: inspectorWidth, ...hidden }}>
         <Inspector />
       </div>
     </div>
@@ -366,7 +364,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 13,
   },
   sidebar: {
-    flexShrink: 0,
+    minWidth: 180,
     overflow: 'hidden',
     borderRight: '1px solid var(--t-border)',
     display: 'flex',
@@ -390,7 +388,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderTop: '1px solid var(--t-border)',
   },
   inspector: {
-    flexShrink: 0,
+    minWidth: 200,
     overflow: 'hidden',
     borderLeft: '1px solid var(--t-border)',
     display: 'flex',

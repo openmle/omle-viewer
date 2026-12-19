@@ -1,4 +1,5 @@
 import React from 'react';
+import { modelFeatures } from '../../modelFeatures.ts';
 import { useApp } from '../../App.tsx';
 
 export function OverviewView() {
@@ -38,11 +39,11 @@ export function OverviewView() {
           <Stat value={model.outputs?.length ?? 0} label="Outputs" />
           <Stat value={model.nodes?.length ?? 0} label="Nodes" />
           <Stat value={model.tensor_entries?.length ?? 0} label="Tensors" />
-          {model.model_schema?.features && (
-            <Stat value={model.model_schema.features.length} label="Features" />
+          {modelFeatures(model).length > 0 && (
+            <Stat value={modelFeatures(model).length} label="Features" />
           )}
-          {model.model_schema?.targets && (
-            <Stat value={model.model_schema.targets.length} label="Targets" />
+          {model.targets && model.targets.length > 0 && (
+            <Stat value={model.targets.length} label="Targets" />
           )}
           {model.functions && model.functions.length > 0 && (
             <Stat value={model.functions.length} label="Functions" />
