@@ -1,8 +1,9 @@
 // Main graph canvas: pan/zoom SVG with node cards, edges, mini-map, scope view, inference playback.
 
+import { modelEntry } from '../../modelViewer.ts';
 import { FONT } from '../typography.ts';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { modelFeatures } from '../../modelFeatures.ts';
+import { featureSource, modelFeatures } from '../../modelFeatures.ts';
 import { useApp } from '../../App.tsx';
 import type { Selection } from '../../state.ts';
 import { ignoreShortcut, shortcuts, type Shortcut } from '../shortcuts.ts';
@@ -55,7 +56,7 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   // Memoised: a fresh [] each render would rebuild graphData (and every
   // callback below that reads the path) on every render.
   const compositePath = useMemo<string[]>(
-    () => (currentView?.kind === 'composite' ? currentView.compositePath : []),
+    () => (currentView && 'compositePath' in currentView ? currentView.compositePath : []),
     [currentView],
   );
   // Stable key representing the current graph content (changes only when canvas changes)
@@ -129,20 +130,12 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   }, [graphData, nodePositions]);
 
   // Derive graph-node id from selection
-  const featureSourceInputId = (() => {
-    if (selection?.kind !== 'feature' || !model) return null;
-    const all = modelFeatures(model);
-    const entry = selection.index !== undefined
-      ? all[selection.index]
-      : all.find((f, i) => (f.feature.name ?? String(i)) === selection.id);
-    return entry ? `input:${entry.source}` : null;
-  })();
-
+  const source = selection?.kind === 'feature' ? featureSource(modelFeatures(model), selection) : undefined;
   const selectedNodeId = !selection || (selection.compositePath ?? []).join('\0') !== compositeKey ? null
     : selection.kind === 'node' ? `node:${selection.id}`
     : selection.kind === 'input' ? `input:${selection.id}`
     : selection.kind === 'output' ? `output:${selection.id}`
-    : selection.kind === 'feature' ? featureSourceInputId
+    : source !== undefined ? `input:${source}`
     : null;
 
   const lineage = useMemo(
@@ -188,11 +181,13 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedSteps, compositeKey, dispatch]);
 
-  // A finished run selects step 0's node, so the right panel opens on its
-  // Execution tab. Keyed on the steps array only: entering a composite scope
-  // changes scopedSteps but must not re-select.
+  // Start graph playback at step zero. In detail views the inspector should
+  // show the open model's execution, even when preprocessing runs first.
   useEffect(() => {
-    if (inferenceSteps && scopedSteps && scopedSteps.length > 0) goToStep(0);
+    if (!scopedSteps?.length) return;
+    const index = currentView && 'nodeName' in currentView
+      ? scopedSteps.findIndex(step => step.nodeName === currentView.nodeName) : 0;
+    if (index >= 0) goToStep(index);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inferenceSteps]);
 
@@ -446,24 +441,11 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
 
     if (node.composite) {
       handleEnterComposite(nodeId);
-    } else if (node.tree_ensemble) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'tree_ensemble', nodeName: node.name }, label: `TreeEnsemble: ${node.name}` } });
-    } else if (node.tree) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'tree', ensembleName: node.name, treeIndex: 0 }, label: `Tree: ${node.name}` } });
-    } else if (node.clustering) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'clustering', nodeName: node.name }, label: `Clustering: ${node.name}` } });
-    } else if (node.linear) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'linear', nodeName: node.name }, label: `Linear: ${node.name}` } });
-    } else if (node.naive_bayes) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'naive_bayes', nodeName: node.name }, label: `NaiveBayes: ${node.name}` } });
-    } else if (node.svm) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'svm', nodeName: node.name }, label: `SVM: ${node.name}` } });
-    } else if (node.neural_network) {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'neural_network', nodeName: node.name }, label: `NeuralNetwork: ${node.name}` } });
-    } else if (node.op === 'KNN') {
-      dispatch({ type: 'NAV_PUSH', entry: { view: { kind: 'knn', nodeName: node.name }, label: `KNN: ${node.name}` } });
+    } else {
+      const entry = modelEntry(node, compositePath);
+      if (entry) dispatch({ type: 'NAV_PUSH', entry });
     }
-  }, [displayNodes, handleEnterComposite, dispatch]);
+  }, [displayNodes, handleEnterComposite, compositePath, dispatch]);
 
   const handleToggleCollapse = useCallback((nodeId: string) => {
     setCollapsed(prev => {

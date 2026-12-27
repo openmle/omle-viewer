@@ -275,7 +275,7 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
           >Inspector ⓘ</button>
         </div>
 
-        <div style={styles.centerColumn}>
+        <div key="center" style={styles.centerColumn}>
           <div style={styles.centerPanel}>
             {center}
           </div>
@@ -319,7 +319,7 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
       />
 
       {/* Center + bottom */}
-      <div style={{ ...styles.centerColumn, minWidth: 272 }}>
+      <div key="center" style={{ ...styles.centerColumn, minWidth: 272 }}>
         <div style={styles.centerPanel}>
           {center}
         </div>

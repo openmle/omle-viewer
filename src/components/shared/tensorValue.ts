@@ -2,6 +2,7 @@
 // TensorValue is a oneof { tensor | sparse | tensor_ref } introduced to unify
 // inline and referenced tensor storage.
 
+import { tensorToData } from '@openmle/omle';
 import type { OMLEModel, TensorValue, Tensor } from '@openmle/omle';
 
 export function tvTensor(
@@ -28,9 +29,10 @@ export function tvFloats(
 ): number[] | null {
   const t = tvTensor(tv, model);
   if (!t) return null;
-  return (t.float64_data as number[] | undefined)
-      ?? (t.float32_data as number[] | undefined)
-      ?? null;
+  if (t.raw_data && (t.type?.dtype === 'FLOAT32' || t.type?.dtype === 'FLOAT64')) {
+    return Array.from(tensorToData(t).data as ArrayLike<number>);
+  }
+  return t.float64_data ?? t.float32_data ?? null;
 }
 
 export function tvShape(

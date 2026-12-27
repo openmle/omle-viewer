@@ -1,3 +1,4 @@
+import { formatNumber as fmtNum } from '../shared/formatNumber.ts';
 // SVG overlay card shown near the active node during inference playback.
 // Displays input values, output values, and any warnings for that step.
 
@@ -150,13 +151,6 @@ function formatData(data: (number | string | boolean)[], shape: number[]): strin
   return `[${preview}${suffix}] ${shapeStr}`;
 }
 
-function fmtNum(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '∞' : '-∞';
-  if (Number.isInteger(v)) return String(v);
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0)) return v.toExponential(2);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
-}
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max - 1) + '…' : s;

@@ -1,6 +1,7 @@
+import { findNodeAtPath } from './graph/layout.ts';
 import { FONT } from './typography.ts';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { modelFeatures } from '../modelFeatures.ts';
+import { featureSource, inputFeatureRows, modelFeatures } from '../modelFeatures.ts';
 import { scalarValue, tensorToData, type ValidationIssue } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { tvTensor } from './shared/tensorValue.ts';
@@ -9,7 +10,6 @@ import type { Selection } from '../state.ts';
 import { VerificationView, VerificationIcon } from './views/VerificationView.tsx';
 import { NodeView } from './views/NodeView.tsx';
 import { InputOutputView } from './views/InputOutputView.tsx';
-import { FeatureView } from './views/FeatureView.tsx';
 import { JsonView } from './shared/JsonView.tsx';
 import { CopyButton } from './shared/CopyButton.tsx';
 import { tensorValuesJson } from '../copyJson.ts';
@@ -54,15 +54,18 @@ export function Inspector() {
     );
   }
 
-  if (currentView.kind === 'tree') {
-    const node = model.nodes?.find(n => n.name === currentView.ensembleName);
+  if (currentView.kind === 'tree' && (!selection || (
+    selection.kind === 'node' && selection.id === currentView.nodeName &&
+    (selection.compositePath ?? []).join('\0') === currentView.compositePath.join('\0')
+  ))) {
+    const node = findNodeAtPath(model.nodes ?? [], currentView.compositePath, currentView.nodeName);
     const tree = node?.tree_ensemble?.trees?.[currentView.treeIndex] ?? (currentView.treeIndex === 0 ? node?.tree : undefined);
     const ensemble = node?.tree_ensemble;
     return (
       <div style={styles.root}>
         <InspectorHeader />
         <TreeInfoPanel
-          ensembleName={currentView.ensembleName}
+          ensembleName={currentView.nodeName}
           treeIndex={currentView.treeIndex}
           tree={tree ?? null}
           ensemble={ensemble ?? null}
@@ -86,7 +89,7 @@ export function Inspector() {
     );
   }
 
-  if (selection?.kind === 'input') {
+  if (selection?.kind === 'input' || selection?.kind === 'feature') {
     if (selection.compositePath?.length) {
       const cp = selection.compositePath;
       const compositeNode = findNodeAtPath(model.nodes ?? [], cp.slice(0, -1), cp[cp.length - 1]);
@@ -95,7 +98,7 @@ export function Inspector() {
       return (
         <div style={styles.root}>
           <InspectorHeader />
-          <InputOutputView spec={spec} kind="input" features={[]} />
+          <InputOutputView spec={spec} kind="input" />
           {alias && (
             <div style={styles.content}>
               <Section label="Input Alias">
@@ -107,13 +110,16 @@ export function Inspector() {
         </div>
       );
     }
-    const inp = model.inputs?.find(i => i.name === selection.id);
-    const features = modelFeatures(model).filter(f => f.source === inp?.name).map(f => f.feature);
+    const all = modelFeatures(model);
+    const selectedFeature = selection.kind === 'feature' ? selection : undefined;
+    const inputName = selectedFeature ? featureSource(all, selectedFeature) : selection.id;
+    const inp = model.inputs?.find(i => i.name === inputName);
+    const features = inp && inputFeatureRows(all, inp.name).get(inp.name);
     return (
       <div style={styles.root}>
         <InspectorHeader />
         {inp
-          ? <InputOutputView spec={inp} kind="input" features={features} />
+          ? <InputOutputView key={inp.name} spec={inp} kind="input" features={features} selectedFeature={selectedFeature} />
           : <div style={styles.content}><div style={styles.notFound}>Input not found</div></div>
         }
       </div>
@@ -134,7 +140,7 @@ export function Inspector() {
           {out
             ? (
               <>
-                <InputOutputView spec={out as import('@openmle/omle').OutputSpec} kind="output" features={[]} />
+                <InputOutputView spec={out as import('@openmle/omle').OutputSpec} kind="output" />
                 {alias && (
                   <div style={styles.content}>
                     <Section label="Output Alias">
@@ -155,7 +161,7 @@ export function Inspector() {
       <div style={styles.root}>
         <InspectorHeader />
         {out
-          ? <InputOutputView spec={out} kind="output" features={[]} />
+          ? <InputOutputView spec={out} kind="output" />
           : <div style={styles.content}><div style={styles.notFound}>Output not found</div></div>
         }
       </div>
@@ -170,25 +176,6 @@ export function Inspector() {
         {target
           ? <TargetView target={target} />
           : <div style={styles.content}><div style={styles.notFound}>Target not found</div></div>
-        }
-      </div>
-    );
-  }
-
-  if (selection?.kind === 'feature') {
-    const all = modelFeatures(model);
-    const entry = selection.index !== undefined
-      ? all[selection.index]
-      : all.find((f, i) => (f.feature.name ?? String(i)) === selection.id);
-    const feat = entry?.feature;
-    // When a range feature is selected via an expanded column name, pass displayName
-    const displayName = feat?.range && selection.id !== feat.name ? selection.id : undefined;
-    return (
-      <div style={styles.root}>
-        <InspectorHeader />
-        {feat
-          ? <FeatureView feature={feat} source={entry?.source} displayName={displayName} />
-          : <div style={styles.content}><div style={styles.notFound}>Feature not found</div></div>
         }
       </div>
     );
@@ -552,22 +539,6 @@ function TabBar({ tabs, active, onChange }: { tabs: string[]; active: string; on
       ))}
     </div>
   );
-}
-
-// ── Node resolution ───────────────────────────────────────────────────────────
-
-function findNodeAtPath(
-  nodes: import('@openmle/omle').Node[],
-  compositePath: string[],
-  name: string,
-): import('@openmle/omle').Node | undefined {
-  let scope = nodes;
-  for (const step of compositePath) {
-    const parent = scope.find(n => n.name === step);
-    if (!parent?.composite?.nodes) return undefined;
-    scope = parent.composite.nodes;
-  }
-  return scope.find(n => n.name === name);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

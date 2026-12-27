@@ -1,3 +1,7 @@
+import { GaussianChart } from './charts/FeaturePlots.tsx';
+import { CoefficientChart } from './charts/RankCharts.tsx';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // Naive Bayes detail viewer.
 // Shows class log-priors and per-feature parameters for all four NB variants.
 
@@ -7,22 +11,14 @@ import { useApp } from '../../App.tsx';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
-  nodeName: string;
   nb: NaiveBayes;
   featureNames?: string[];
   featureTooltips?: string[];
   inputLabel?: string | null;
 }
 
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(3);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
-}
 
-export function NaiveBayesDetailViewer({ nodeName: _nodeName, nb, featureNames = [], featureTooltips, inputLabel }: Props) {
+export function NaiveBayesDetailViewer({ nb, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
   const { model } = state;
 
@@ -64,21 +60,19 @@ export function NaiveBayesDetailViewer({ nodeName: _nodeName, nb, featureNames =
 
   return (
     <div style={s.root}>
-      {/* Props bar */}
-      <div style={s.propsRow}>
-        {([
+      <ModelHeader kind="naive_bayes"
+        chart={gMeans && gVars && nFeatG > 0
+          ? <GaussianChart means={gMeans} variances={gVars} width={nFeatG} names={featureNames} />
+          : flpData && nFeatF > 0
+          ? <CoefficientChart title="Feature log probabilities" data={flpData} width={nFeatF} names={featureNames} />
+          : priorData && priorData.length > 0 && <CoefficientChart title="Class log priors" data={priorData} width={priorData.length}
+            names={priorData.map((_, i) => 'Class ' + i)} />} facts={[
           ['Variant',  variant],
           ['Task',     nb.task_type ?? '—'],
           ['Classes',  nClasses > 0 ? String(nClasses) : '—'],
           ['Features', nFeatures > 0 ? String(nFeatures) : '—'],
-          ...(inputLabel ? [['Input', inputLabel]] : []),
-        ] as [string, string][]).map(([k, v]) => (
-          <div key={k} style={s.propCell}>
-            <span style={s.propLabel}>{k}</span>
-            <span style={s.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+          ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
+        ]} />
 
       {/* Class log-priors */}
       {priorData && priorData.length > 0 && (
@@ -208,10 +202,6 @@ export function NaiveBayesDetailViewer({ nodeName: _nodeName, nb, featureNames =
 const s: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-canvas)' },
 
-  propsRow: { display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0 },
-  propCell: { display: 'flex', flexDirection: 'column', padding: '8px 16px', borderRight: '1px solid var(--t-border)' },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   priorsBar: {
     display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', flexWrap: 'wrap',

@@ -1,3 +1,7 @@
+import { SplitChart } from './charts/RankCharts.tsx';
+import { splitCondition, splitFeature } from '../shared/treeSplit.ts';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmtNum } from '../shared/formatNumber.ts';
 // Single-tree SVG viewer.
 // Layout: top-down binary tree using a recursive leaf-counting algorithm.
 // If inference explain data is available, highlights the decision path.
@@ -6,6 +10,7 @@ import React, { useMemo, useRef, useState, useCallback, useLayoutEffect, useEffe
 import type { Tree, TreeEnsemble } from '@openmle/omle';
 import { tensorToData } from '@openmle/omle';
 import { tvTensor } from '../shared/tensorValue.ts';
+import { useModelStep } from './useModelStep.ts';
 import { useApp } from '../../App.tsx';
 
 const NODE_W = 140;
@@ -17,13 +22,13 @@ const MAX_NODES_FULL = 255;   // show full tree up to this size
 const MAX_DEPTH_CLIP = 5;     // depth limit when tree is too large
 
 interface Props {
-  ensembleName: string;
   treeIndex: number;
   tree: Tree;
   ensemble?: TreeEnsemble;
   featureNames?: string[];
   inputLabel?: string | null;
   standalone?: boolean;
+  isolation?: { path?: Set<number> };
 }
 
 interface LayoutNode {
@@ -35,9 +40,10 @@ interface LayoutNode {
   isLeaf: boolean;
 }
 
-export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNames = [], inputLabel, standalone = false }: Props) {
+export function TreeViewer({ treeIndex, tree, ensemble, featureNames = [], inputLabel, standalone = false, isolation }: Props) {
   const { state } = useApp();
-  const { inferenceSteps, inferenceStepIdx, model } = state;
+  const { model } = state;
+  const step = useModelStep();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -46,20 +52,24 @@ export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNam
 
   // Explain path for this tree (from inference playback)
   const pathNodeIdxSet = useMemo<Set<number>>(() => {
-    const activeStep = inferenceSteps && inferenceStepIdx >= 0 ? inferenceSteps[inferenceStepIdx] : null;
-    if (!activeStep || activeStep.nodeId !== `node:${ensembleName}`) return new Set();
-    if (activeStep.explain?.type !== 'tree_ensemble') return new Set();
-    const ensembleExplain = activeStep.explain;
+    if (isolation) return isolation.path ?? new Set();
+    if (step?.explain?.type !== 'tree_ensemble') return new Set();
+    const ensembleExplain = step.explain;
     const item = ensembleExplain.trees.find((it: import('@openmle/omle').TreeExplainItem) => it.treeIndex === treeIndex);
     if (!item) return new Set();
     return new Set((item.path as import('@openmle/omle').TreePathStep[]).map(s => s.nodeIndex));
-  }, [inferenceSteps, inferenceStepIdx, ensembleName, treeIndex]);
+  }, [step, treeIndex, isolation]);
 
   const nodeCount = tree.num_nodes ?? tree.node_kind?.length ?? 0;
-  const clipped = nodeCount > MAX_NODES_FULL;
-  const maxDepth = clipped ? MAX_DEPTH_CLIP : Infinity;
-
-  const layout = useMemo(() => buildLayout(tree, maxDepth), [tree, maxDepth]);
+  const [roots, setRoots] = useState<number[]>([]);
+  const [full, setFull] = useState(false);
+  const canExplore = !!isolation || nodeCount > 7;
+  const preview = canExplore && !full;
+  const root = roots[roots.length - 1] ?? 0;
+  const clipped = !preview && nodeCount > MAX_NODES_FULL;
+  const maxDepth = preview ? 2 : clipped ? MAX_DEPTH_CLIP : Infinity;
+  const layout = useMemo(() => buildLayout(tree, maxDepth, root), [tree, maxDepth, root]);
+  const drill = (idx: number) => setRoots(prev => [...prev, idx]);
 
   // Compute bounding box (guard against empty layout)
   const hasLayout = layout.length > 0;
@@ -70,15 +80,21 @@ export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNam
   const graphW = maxX - minX;
   const graphH = maxY - minY;
 
-  // Auto-center when tree changes (useLayoutEffect runs after DOM paint, never during render)
-  useLayoutEffect(() => {
+  const handleFit = useCallback(() => {
     if (!containerRef.current || !hasLayout) return;
-    const cw = containerRef.current.clientWidth || 800;
-    const ch = containerRef.current.clientHeight || 600;
-    const scale = Math.min(1, Math.min((cw - 40) / Math.max(graphW, 1), (ch - 40) / Math.max(graphH, 1)));
+    const cw = containerRef.current.clientWidth;
+    const ch = containerRef.current.clientHeight;
+    const scale = Math.max(0.06, Math.min(1, (cw - 40) / graphW, (ch - 40) / graphH));
     setVt({ tx: (cw - graphW * scale) / 2 - minX * scale, ty: (ch - graphH * scale) / 2 - minY * scale, scale });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree]);
+  }, [hasLayout, graphW, graphH, minX, minY]);
+
+  useLayoutEffect(() => {
+    if (!containerRef.current) return;
+    handleFit();
+    const observer = new ResizeObserver(handleFit);
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [handleFit, tree, maxDepth, root]);
 
   useEffect(() => {
     const el = svgRef.current;
@@ -113,14 +129,6 @@ export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNam
 
   const handleMouseUp = useCallback(() => { panRef.current = null; }, []);
 
-  const handleFit = () => {
-    if (!containerRef.current) return;
-    const cw = containerRef.current.clientWidth;
-    const ch = containerRef.current.clientHeight;
-    const scale = Math.min(1, Math.min((cw - 40) / Math.max(graphW, 1), (ch - 40) / Math.max(graphH, 1)));
-    setVt({ tx: (cw - graphW * scale) / 2 - minX * scale, ty: (ch - graphH * scale) / 2 - minY * scale, scale });
-  };
-
   // Pre-extract tensor data for rendering
   const treeArrays: TreeArrays = useMemo(() => {
     const leafValT = tvTensor(tree.leaf_value, model);
@@ -153,36 +161,36 @@ export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNam
 
   return (
     <div style={styles.root}>
-      {/* Props bar */}
-      <div style={styles.propsRow}>
-        {propsBar.map(([k, v]) => (
-          <div key={k} style={styles.propCell}>
-            <span style={styles.propLabel}>{k}</span>
-            <span style={styles.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+      {!isolation && <ModelHeader kind="tree"
+        chart={nodeCount > 1 && <SplitChart trees={[tree]} names={featureNames} />} title={standalone ? undefined : `Tree #${treeIndex}`} facts={propsBar} />}
 
-      {/* Header */}
-      <div style={styles.header}>
-        <span style={styles.headerTitle}>{standalone ? 'Tree' : `Tree #${treeIndex}`}</span>
+      {(canExplore || pathNodeIdxSet.size > 0) && <div className="tree-controls" style={styles.header}>
+        {isolation && <span style={styles.headerTitle}>Tree #{treeIndex}</span>}
+        {canExplore && <>
+          {roots.length > 0 && <button onClick={() => setRoots(roots.slice(0, -1))}>↑ Parent</button>}
+          <button onClick={() => { setRoots([]); setFull(!full); }}>
+            {full ? 'Explore branches' : nodeCount > MAX_NODES_FULL ? 'Show more levels' : 'Full tree'}
+          </button>
+          {preview && layout.some(n => n.left == null && !n.isLeaf) &&
+            <span style={styles.headerMeta}>Select a branch to expand</span>}
+        </>}
         {clipped && (
           <span style={styles.clipped}>
-            ⚠ {nodeCount} nodes — showing first {MAX_DEPTH_CLIP} levels only
+            ⚠ {nodeCount} nodes — showing first {MAX_DEPTH_CLIP + 1} levels only
           </span>
         )}
         {pathNodeIdxSet.size > 0 && (
           <span style={styles.pathHint}>Decision path highlighted</span>
         )}
-      </div>
+      </div>}
 
       {/* Canvas — containerRef lives here so clientWidth/Height reflect the SVG area */}
       <div ref={containerRef} style={styles.canvas}>
         {/* Toolbar */}
         <div style={styles.toolbar}>
-          <button style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.min(v.scale * 1.2, 4) }))}>+</button>
-          <button style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.max(v.scale / 1.2, 0.06) }))}>−</button>
-          <button style={styles.toolBtn} onClick={handleFit}>⊡</button>
+          <button title="Zoom in" aria-label="Zoom in" style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.min(v.scale * 1.2, 4) }))}>+</button>
+          <button title="Zoom out" aria-label="Zoom out" style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.max(v.scale / 1.2, 0.06) }))}>−</button>
+          <button title="Fit to view" aria-label="Fit to view" style={styles.toolBtn} onClick={handleFit}>⊡</button>
         </div>
 
         {/* SVG */}
@@ -211,6 +219,7 @@ export function TreeViewer({ ensembleName, treeIndex, tree, ensemble, featureNam
                 arrays={treeArrays}
                 featureNames={featureNames}
                 onPath={pathNodeIdxSet.has(n.idx)}
+                onDrill={preview && n.idx !== root && !n.isLeaf ? () => drill(n.idx) : undefined}
               />
             ))}
           </g>
@@ -235,7 +244,7 @@ interface TreeArrays {
   leafVectorIndex: number[] | null;
 }
 
-function TreeNode({ n, tree, arrays, featureNames, onPath }: { n: LayoutNode; tree: Tree; arrays: TreeArrays; featureNames: string[]; onPath: boolean }) {
+function TreeNode({ n, tree, arrays, featureNames, onPath, onDrill }: { onDrill?: () => void; n: LayoutNode; tree: Tree; arrays: TreeArrays; featureNames: string[]; onPath: boolean }) {
   const x = n.x - NODE_W / 2;
   const y = n.y;
 
@@ -244,21 +253,30 @@ function TreeNode({ n, tree, arrays, featureNames, onPath }: { n: LayoutNode; tr
 
   const { line1, line2 } = n.isLeaf
     ? leafLines(n.idx, arrays)
-    : { line1: splitLabel(n.idx, tree, arrays, featureNames), line2: depthHint(n.idx, tree) };
+    : { line1: splitFeature(tree, n.idx, featureNames), line2: splitCondition(tree, n.idx, arrays.splitThresholds?.[n.idx]) };
+  const label = [line1, line2].filter(Boolean).join(' ');
+  const first = line1.length <= 19 ? line1 : line1.slice(0, 8) + '…' + line1.slice(-10);
+  const second = line2 && line2.length > 18 ? line2.slice(0, 17) + '…' : line2;
 
   return (
-    <g>
+    <g role={onDrill && 'button'} tabIndex={onDrill ? 0 : undefined}
+      style={onDrill ? { cursor: 'pointer' } : undefined} onClick={onDrill}
+      onMouseDown={onDrill ? e => e.stopPropagation() : undefined}
+      onKeyDown={onDrill ? e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDrill(); }
+      } : undefined}>
+      <title>{label}{onDrill && ' · Expand branch'}</title>
       <rect x={x} y={y} width={NODE_W} height={NODE_H} rx={6} ry={6}
         fill={bg} stroke={borderColor} strokeWidth={onPath ? 1.5 : 1} />
       {onPath && <rect x={x} y={y} width={NODE_W} height={3} rx={3} ry={3} fill="var(--t-node-path-top)" />}
       <text x={n.x} y={y + (line2 ? 16 : 22)} textAnchor="middle"
         fill={n.isLeaf ? 'var(--t-tree-leaf)' : 'var(--t-tree-node)'} fontSize={11} fontFamily="monospace">
-        {line1}
+        {first}
       </text>
       {line2 && (
         <text x={n.x} y={y + 31} textAnchor="middle"
           fill="var(--t-text4)" fontSize={9} fontFamily="monospace">
-          {line2}
+          {second}{onDrill && '  ↓'}
         </text>
       )}
     </g>
@@ -285,7 +303,7 @@ function TreeEdge({ from, to, side, highlighted }: {
 
 // ── Layout algorithm ──────────────────────────────────────────────────────────
 
-function buildLayout(tree: Tree, maxDepth: number): LayoutNode[] {
+function buildLayout(tree: Tree, maxDepth: number, root = 0): LayoutNode[] {
   const result: LayoutNode[] = [];
   const nodeCount = tree.node_kind?.length ?? 0;
   // Cap recursion at nodeCount to prevent infinite loops from malformed/cyclic trees
@@ -304,7 +322,8 @@ function buildLayout(tree: Tree, maxDepth: number): LayoutNode[] {
 
   function place(idx: number, depth: number, minLeafX: number): number {
     if (depth >= depthCap) {
-      result.push({ idx, x: minLeafX * (NODE_W + H_GAP) + NODE_W / 2, y: depth * (NODE_H + V_GAP), left: null, right: null, isLeaf: true });
+      const isLeaf = tree.node_kind?.[idx] === 'LEAF';
+      result.push({ idx, x: minLeafX * (NODE_W + H_GAP) + NODE_W / 2, y: depth * (NODE_H + V_GAP), left: null, right: null, isLeaf });
       return 1;
     }
     const kind = tree.node_kind?.[idx] ?? 'LEAF';
@@ -328,21 +347,11 @@ function buildLayout(tree: Tree, maxDepth: number): LayoutNode[] {
     return total;
   }
 
-  if (nodeCount > 0) place(0, 0, 0);
+  if (nodeCount > 0) place(root, 0, 0);
   return result;
 }
 
 // ── Node label helpers ────────────────────────────────────────────────────────
-
-function splitLabel(idx: number, tree: Tree, arrays: TreeArrays, featureNames: string[]): string {
-  const feat = tree.split_feature?.[idx];
-  const threshold = arrays.splitThresholds?.[idx];
-  const op = tree.split_op?.[idx] ?? 'LESS_THAN';
-  if (feat === undefined) return '?';
-  const opSym = opSymbol(op);
-  const name = featureNames[feat] ?? `f${feat}`;
-  return threshold !== undefined ? `${name} ${opSym} ${fmtNum(threshold)}` : `${name} ${opSym} ?`;
-}
 
 function getLeafSlice(idx: number, arrays: TreeArrays): number[] | null {
   const lw = arrays.leafWidth;
@@ -375,36 +384,6 @@ function leafLines(idx: number, arrays: TreeArrays): { line1: string; line2: str
   };
 }
 
-function depthHint(idx: number, tree: Tree): string | null {
-  const offset = tree.children_offset?.[idx] ?? 0;
-  const left   = tree.children_index?.[offset];
-  const right  = tree.children_index?.[offset + 1];
-  if (left === undefined) return null;
-  const lKind = tree.node_kind?.[left]  ?? 'LEAF';
-  const rKind = tree.node_kind?.[right!] ?? 'LEAF';
-  if (lKind === 'LEAF' && rKind === 'LEAF') return null;
-  return `${lKind === 'LEAF' ? '·' : '↓'} / ${rKind === 'LEAF' ? '·' : '↓'}`;
-}
-
-function opSymbol(op: string): string {
-  switch (op) {
-    case 'LESS_THAN':        return '<';
-    case 'LESS_OR_EQUAL':    return '≤';
-    case 'GREATER_THAN':     return '>';
-    case 'GREATER_OR_EQUAL': return '≥';
-    case 'EQUAL':            return '=';
-    case 'NOT_EQUAL':        return '≠';
-    default:                 return '?';
-  }
-}
-
-function fmtNum(v: number): string {
-  if (!isFinite(v)) return String(v);
-  if (Number.isInteger(v)) return String(v);
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(2);
-  return parseFloat(v.toPrecision(4)).toString();
-}
-
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 const styles: Record<string, React.CSSProperties> = {
@@ -414,14 +393,10 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
   },
 
-  propsRow: { display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0, flexWrap: 'wrap' },
-  propCell: { display: 'flex', flexDirection: 'column', padding: '8px 16px', borderRight: '1px solid var(--t-border)' },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   header: {
-    display: 'flex', alignItems: 'center', gap: 12,
-    padding: '10px 16px 8px',
+    display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+    padding: '8px 16px',
     borderBottom: '1px solid var(--t-line)',
     flexShrink: 0,
   },

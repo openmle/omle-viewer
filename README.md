@@ -75,7 +75,7 @@ CLI may have independent preferences.
 
 ### Graph canvas
 - **Search model** — click the magnifying glass or press `Ctrl+K` (`⌘K` on Mac). Search by name, type, operator, or composite path. For example, `node scaler` narrows results to matching nodes. Use ↑ and ↓ to navigate, Enter to open, or Esc to dismiss. Search shows the first 100 matches.
-- **Zoom to selection** — select a node, input, or output and press `Z` or click ◎. Search results center the matching card automatically. Features and tensors open in the inspector.
+- **Zoom to selection** — select a node, input, or output and press `Z` or click ◎. Search results center the matching card automatically. Feature matches highlight the corresponding row in the input inspector. Tensors open in the inspector.
 - **Maximize canvas** — click the expand icon next to search to hide the surrounding panels. Click again to restore them with their previous sizes.
 - **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in the outline brings it into view at the current zoom.
 - **Drag nodes** — reposition individual nodes manually; layout resets when a new model is loaded.
@@ -106,6 +106,9 @@ Press `?` to open the shortcut guide and `Esc` to close it. Hover over a control
 Graph shortcuts pause while you edit text or use the JSON editor. Space activates a focused button. Click the graph to return keyboard control to the canvas.
 
 ### Node rendering
+Input cards show up to five feature names. A **+N more** row counts the remaining features.
+Select the input to see the full list in the inspector.
+
 Each node card shows:
 - Node name and body-type badge (`Tree`, `Ensemble`, `Linear`, `NeuralNet`, etc.)
 - Operator-specific icon (🌳 tree/ensemble, 📐 linear, 🧠 neural net, 🎲 naïve Bayes, ⬡ clustering, ⊗ SVM, ☑ scorecard/ruleset, 📦 composite, ⚙ generic)
@@ -116,6 +119,62 @@ Each node card shows:
 - Cubic-bezier curves with arrowheads
 - Value name shown on hover / when selected
 - Hover tooltip: tensor name, dtype, shape, measure level, output role
+
+### Model viewers
+
+Double-click a model node on the graph or select it and choose **View model** in the inspector.
+Each viewer shows the model type and key parameters above its visualization.
+
+- **Decision trees and tree ensembles** — Select a tree in the list to inspect its splits.
+  Larger trees open with three levels visible. Select a branch to expand it or use **Parent** to go back.
+- **Linear models and support vector machines** — Inspect coefficients, intercepts, or kernel parameters.
+- **Neural networks** — Select a layer to inspect its weights and biases.
+- **Naive Bayes, clustering, and nearest neighbors** — Compare class statistics, cluster parameters,
+  or training data distributions.
+- **Anomaly detection and association rules** — Explore detector parameters and matching rules as described below.
+
+Choose **Chart** in the model header to explore the available parameters. Press **Esc**
+to return to the same view. Charts use the features as they enter the model, including
+any scaling or encoding performed upstream.
+
+| Model | What to explore |
+| --- | --- |
+| Linear model or linear SVM | Compare the 15 largest coefficients by magnitude, or sort by signed value. Choose a class for multiclass models. |
+| Decision tree, ensemble or Isolation Forest | Count splits by feature, restrict the count to root splits, or count trees using each feature. These counts describe how often a feature appears. Predictive importance requires a separate analysis. |
+| Neural network | Select a layer, then choose an output unit to see its 12 strongest incoming weights. |
+| Association rules | Follow up to 12 connections from the filtered rules. Choose a metric to rank them when multiple scores are available. |
+| Gaussian Naive Bayes | Select a feature to compare its fitted density across classes. |
+| Clustering, nearest neighbors or kernel SVM | Choose two feature axes and inspect a center, training sample or support vector. Large plots sample up to 1,500 rows across the stored matrix. |
+
+Run **Debug** with a viewer open to see that node's results. The output preview shows the first row
+of a batch and up to four values per output. Anomaly detection and association rules have row selectors
+for inspecting individual examples.
+
+### Anomaly detection
+
+The header shows the detection mode, threshold and which direction indicates more anomalous scores
+when the model supplies them.
+
+- **Isolation Forest** — Select a bar to inspect a tree. Expand a branch to follow its splits,
+  return with **Parent**, or use **Full tree** to zoom and pan through the tree.
+- **One-class SVM** — Inspect support vectors, dual coefficients and kernel settings, or the
+  feature coefficients of a linear detector.
+- **Local Outlier Factor** — Browse the reference samples and inspect the metric and neighbor count.
+- **Elliptic Envelope** — Switch between the location vector, covariance and precision matrices.
+
+Run **Debug** to see the captured outputs for a row. For an isolation forest, the bars switch
+from node counts to adjusted path lengths and the tree highlights the row's path. This requires
+a complete input row in the debug trace. Partial rows still show their captured outputs.
+
+### Association rules
+
+Each row shows the items required for a match (antecedent) and the items the rule suggests (consequent).
+Search either side by item and sort by confidence, support, or lift when the model includes those scores.
+
+Run **Debug** to highlight matching rules for a basket. **Matched only** filters the table.
+The **New items** column excludes items already in the basket or suggested by an earlier rule.
+Sorting the table keeps the original recommendation order. For batches, select a row from the complete
+baskets captured in the debug trace.
 
 ### Inference playback
 Click **Run** in the **Debug** tab to step through execution on the graph.
@@ -131,8 +190,8 @@ Context-sensitive panel for the currently selected item:
 - **Overview** — model metadata, imports and validation status. Expand the error or warning count to see every path and message.
 - **Node** — body type, inputs/outputs, attributes, raw JSON
 - **Tensor entry** — dense matrix view (table for 2-D, flat chips for 1-D/scalar), sparse CSR preview, raw JSON tab
-- **Input / Output** — type, shape, dtype, role, binding, domain
-- **Feature** — measure level, missing/invalid/outlier policies, domain intervals/values
+- **Input** — tensor type, shape and a feature list with measure levels, descriptions, value policies and domains. Selecting a feature in the sidebar highlights its row here.
+- **Output** — tensor type, shape, role and binding
 - **Function** — parameters, result type, body expression
 - **Verification** — select a case in the sidebar to inspect its tolerance, input tensors, and expected output tensors. Select a tensor name to see its values.
 

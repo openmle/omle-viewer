@@ -1,25 +1,35 @@
 import { FONT } from '../typography.ts';
-import React, { useState } from 'react';
-import type { InputSpec, OutputSpec, Feature } from '@openmle/omle';
+import React, { useLayoutEffect, useRef } from 'react';
+import { scalarValue, type InputSpec, type OutputSpec, type Feature } from '@openmle/omle';
 import { JsonView } from '../shared/JsonView.tsx';
-import { modelFeatures } from '../../modelFeatures.ts';
-import { useApp } from '../../App.tsx';
+import type { InputFeatureRow } from '../../modelFeatures.ts';
+import type { Selection } from '../../state.ts';
 
 export function InputOutputView({
-  spec, kind, features = [],
-}: { spec: InputSpec | OutputSpec; kind: 'input' | 'output'; features?: Feature[] }) {
-  const { state, dispatch } = useApp();
-  const allFeatures = modelFeatures(state.model);
-
+  spec, kind, features = [], selectedFeature,
+}: {
+  spec: InputSpec | OutputSpec;
+  kind: 'input' | 'output';
+  features?: InputFeatureRow[];
+  selectedFeature?: Selection;
+}) {
   const role = 'role' in spec ? spec.role : undefined;
   const type = spec.type;
-
-  const selectFeature = (id: string, feature: Feature) => {
-    // By input and name: an [N] input's feature is a copy named after it.
-    const globalIndex = allFeatures.findIndex(f => f.source === spec.name
-      && f.feature.name === feature.name && f.feature.range === feature.range);
-    dispatch({ type: 'SET_SELECTION', selection: { kind: 'feature', id, index: globalIndex >= 0 ? globalIndex : undefined } });
-  };
+  const content = useRef<HTMLDivElement>(null);
+  const highlight = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    // Keep the host notebook in place when a search highlights a distant column.
+    const list = content.current;
+    if (!list) return;
+    if (!highlight.current) {
+      list.scrollTop = 0;
+      return;
+    }
+    const bounds = list.getBoundingClientRect();
+    const row = highlight.current.getBoundingClientRect();
+    if (row.top < bounds.top || row.height > bounds.height) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [spec, selectedFeature]);
 
   return (
     <div style={styles.root}>
@@ -32,7 +42,7 @@ export function InputOutputView({
         {role && role !== 'OUTPUT_ROLE_UNSPECIFIED' && <span style={styles.role}>{role}</span>}
       </div>
 
-      <div style={styles.content}>
+      <div ref={content} style={styles.content}>
         {spec.description && <p style={styles.desc}>{spec.description}</p>}
 
         <Section label="Tensor type">
@@ -66,34 +76,29 @@ export function InputOutputView({
           </Section>
         )}
 
-        {features.length > 0 && (() => {
-          const rows = features.flatMap((f, i) => {
-            if (f.range) {
-              const { prefix, start = 0, end } = f.range;
-              return Array.from({ length: end - start }, (_, k) => ({
-                key: `${prefix}${start + k}`,
-                name: `${prefix}${start + k}`,
-                feature: f,
-              }));
-            }
-            return [{ key: f.name ?? String(i), name: f.name ?? String(i), feature: f }];
-          });
-          return (
-            <Section label={`Features (${rows.length})`}>
-              {rows.map((r, colIdx) => (
-                <FeatureRow
-                  key={r.key}
-                  index={colIdx}
-                  showIndex={rows.length > 1}
-                  name={r.name}
-                  feature={r.feature}
-                  active={state.selection?.kind === 'feature' && state.selection.id === r.name}
-                  onClick={() => selectFeature(r.name, r.feature)}
-                />
-              ))}
-            </Section>
-          );
-        })()}
+        {features.length > 0 && (
+          <Section label={`Features (${features.length})`}>
+            <ol style={styles.features} aria-label="Input features">
+              {features.map(({ feature, name, globalIndex }, i) => {
+                const active = selectedFeature?.id === name &&
+                  (selectedFeature.index === undefined || selectedFeature.index === globalIndex);
+                return (
+                  <li key={i} ref={active ? highlight : undefined} aria-current={active || undefined}
+                    style={{ ...styles.featureRow, ...(active && styles.featureRowActive) }}>
+                    <div style={styles.featureHeader}>
+                      {features.length > 1 && <span style={styles.featureIndex}>{i}</span>}
+                      <span style={styles.featureName}>{name}</span>
+                      {feature.measure_level && feature.measure_level !== 'MEASURE_LEVEL_UNSPECIFIED' && (
+                        <span style={styles.featureChip}>{feature.measure_level}</span>
+                      )}
+                    </div>
+                    <FeatureDetails feature={feature} />
+                  </li>
+                );
+              })}
+            </ol>
+          </Section>
+        )}
 
         <Section label="Raw">
           <JsonView value={spec} />
@@ -103,37 +108,37 @@ export function InputOutputView({
   );
 }
 
-function FeatureRow({ feature: f, name, index, showIndex = true, active, onClick }: {
-  feature: Feature; name: string; index: number; showIndex?: boolean; active: boolean; onClick: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const domainHint = f.domain?.discrete?.values
-    ? `${f.domain.discrete.values.length} categories`
-    : f.domain?.continuous?.intervals
-    ? `${f.domain.continuous.intervals.length} interval${f.domain.continuous.intervals.length > 1 ? 's' : ''}`
-    : null;
-
+function FeatureDetails({ feature }: { feature: Feature }) {
+  const values = feature.domain?.discrete?.values ?? [];
+  const intervals = feature.domain?.continuous?.intervals ?? [];
+  const policies = [
+    ['Missing', feature.missing_value_policy, feature.missing_replacement_value],
+    ['Invalid', feature.invalid_value_policy, feature.invalid_replacement_value],
+    ['Outliers', feature.outlier_value_policy, undefined],
+  ] as const;
   return (
-    <button
-      style={{
-        ...styles.featureRow,
-        ...(active ? styles.featureRowActive : hovered ? styles.featureRowHover : {}),
-      }}
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      title={`Open feature: ${name}`}
-    >
-      {showIndex && <span style={styles.featureIndex}>{index}</span>}
-      <span style={styles.featureName}>{name}</span>
-      <span style={styles.featureMeta}>
-        {f.measure_level && f.measure_level !== 'MEASURE_LEVEL_UNSPECIFIED' && (
-          <span style={styles.featureChip}>{f.measure_level}</span>
-        )}
-        {domainHint && <span style={styles.featureDomain}>{domainHint}</span>}
-      </span>
-      <span style={styles.featureArrow}>›</span>
-    </button>
+    <>
+      {feature.description && <div>{feature.description}</div>}
+      {intervals.map((interval, i) => {
+        const left = interval.closure?.startsWith('CLOSED_') ? '[' : '(';
+        const right = interval.closure?.endsWith('_CLOSED') ? ']' : ')';
+        return <code key={i}>{left}{String(scalarValue(interval.left_margin) ?? '−∞')}, {String(scalarValue(interval.right_margin) ?? '∞')}{right}</code>;
+      })}
+      {values.length > 0 && (
+        <div style={styles.domainValues}>
+          {values.map(({ value, description }, i) => (
+            <code key={i} title={description} style={styles.domainValue}>{String(scalarValue(value) ?? '?')}</code>
+          ))}
+        </div>
+      )}
+      {policies.map(([label, policy, replacement]) => {
+        if (!policy) return null;
+        const action = policy.endsWith('_AS_VALUE') && replacement
+          ? 'replace with ' + JSON.stringify(scalarValue(replacement))
+          : policy.slice(policy.indexOf('_') + 1).toLowerCase().replace(/_/g, ' ');
+        return <div key={label}>{label} · {action}</div>;
+      })}
+    </>
   );
 }
 
@@ -184,22 +189,19 @@ const styles: Record<string, React.CSSProperties> = {
   },
   pk: { color: 'var(--t-accent)' },
   pv: { color: 'var(--t-text2)', fontFamily: 'monospace', fontSize: FONT.body },
+  features: { margin: 0, padding: 0, listStyle: 'none' },
   featureRow: {
-    display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-    padding: '5px 6px', borderTop: 'none', borderLeft: 'none', borderRight: 'none',
-    borderBottom: '1px solid var(--t-line)',
-    fontSize: FONT.body, background: 'none', cursor: 'pointer', textAlign: 'left', borderRadius: 4,
+    display: 'grid', gap: 5, padding: '7px 4px', borderBottom: '1px solid var(--t-line)',
+    fontSize: FONT.small, color: 'var(--t-text3)', overflowWrap: 'anywhere',
   },
-  featureRowHover: { background: 'var(--t-active)' },
-  featureRowActive: { background: 'var(--t-active)' },
-  featureIndex: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)', flexShrink: 0 },
-  featureName: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)', flexShrink: 0 },
-  featureMeta: { display: 'flex', gap: 5, flexWrap: 'wrap' as const, alignItems: 'center', flex: 1 },
-  featureArrow: { fontSize: FONT.body, color: 'var(--t-text4)', flexShrink: 0 },
+  featureRowActive: { background: 'var(--t-active)', borderRadius: 4 },
+  featureHeader: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  featureIndex: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)' },
+  featureName: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)' },
   featureChip: {
-    fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8,
+    marginLeft: 'auto', fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8,
     background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)',
   },
-  featureType: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-text4)' },
-  featureDomain: { fontSize: FONT.caption, color: 'var(--t-muted)', fontStyle: 'italic' },
+  domainValues: { display: 'flex', flexWrap: 'wrap', gap: 4, maxHeight: 100, overflowY: 'auto' },
+  domainValue: { background: 'var(--t-chip)', borderRadius: 3, padding: '2px 5px' },
 };

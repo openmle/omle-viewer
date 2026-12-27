@@ -1,3 +1,7 @@
+import { formatNumber } from '../shared/formatNumber.ts';
+import { modelEntry } from '../../modelViewer.ts';
+import { detectorName } from '../../anomalyDetection.ts';
+import { isAssociationRules, readRules } from '../../associationRules.ts';
 import { FONT } from '../typography.ts';
 import React, { useMemo, useState } from 'react';
 import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection, Expression } from '@openmle/omle';
@@ -15,11 +19,6 @@ import { NaiveBayesView } from '../graph/explain/NaiveBayesView.tsx';
 import { ClusteringView } from '../graph/explain/ClusteringView.tsx';
 import { resolveScopedSteps } from '../graph/scopedSteps.ts';
 
-function _isMLNode(node: Node): boolean {
-  return !!(node.tree || node.tree_ensemble || node.linear || node.neural_network ||
-            node.naive_bayes || node.clustering || node.svm || node.anomaly_detection);
-}
-
 export function NodeView({ node }: { node: Node }) {
   const { state, dispatch } = useApp();
   const { inferenceSteps, selection } = state;
@@ -29,6 +28,10 @@ export function NodeView({ node }: { node: Node }) {
   const step = resolveScopedSteps(inferenceSteps, selection?.compositePath ?? [])
     ?.find(s => s.nodeId === `node:${node.name}`) ?? null;
   const bodyType = getBodyType(node);
+  const view = state.navHistory[state.navCursor]?.view;
+  const viewer = modelEntry(node, selection?.compositePath);
+  const viewingNode = view && 'nodeName' in view && view.nodeName === node.name &&
+    view.compositePath.join('\0') === (selection?.compositePath ?? []).join('\0');
 
   const titleBlock = (
     <div style={styles.titleRow}>
@@ -68,6 +71,11 @@ export function NodeView({ node }: { node: Node }) {
   return (
     <div style={styles.root}>
       {titleBlock}
+      {viewer && !viewingNode && (
+        <button className="model-open" onClick={() => dispatch({ type: 'NAV_PUSH', entry: viewer })}>
+          View model →
+        </button>
+      )}
       <TabBar tabs={[...tabs]} active={tab} onChange={t => setTab(t as Tab)} />
 
       {tab === 'summary' && (
@@ -143,7 +151,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
       )}
 
       {/* Attributes */}
-      {(node.attributes?.length ?? 0) > 0 && (
+      {isAssociationRules(node) ? <RulesSummary node={node} /> : (node.attributes?.length ?? 0) > 0 && (
         <SectionCard label="Attributes">
           <PropGrid>
             {node.attributes!.map(attr => {
@@ -198,7 +206,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
 
 // ── Execution tab ─────────────────────────────────────────────────────────────
 
-function ExecutionTab({ step, node: _node }: { step: StepSnapshot; node: Node }) {
+function ExecutionTab({ step, node }: { step: StepSnapshot; node: Node }) {
   const inputEntries  = Object.entries(step.inputs);
   const outputEntries = Object.entries(step.outputs);
 
@@ -242,7 +250,7 @@ function ExecutionTab({ step, node: _node }: { step: StepSnapshot; node: Node })
       {/* Structured explain */}
       {step.explain && (
         <SectionCard label="Explanation" noPad>
-          {step.explain.type === 'tree_ensemble' && <TreeEnsembleView explain={step.explain} />}
+          {step.explain.type === 'tree_ensemble' && <TreeEnsembleView node={node} explain={step.explain} />}
           {step.explain.type === 'linear'        && <LinearView       explain={step.explain} />}
           {step.explain.type === 'naive_bayes'   && <NaiveBayesView   explain={step.explain} />}
           {step.explain.type === 'clustering'    && <ClusteringView   explain={step.explain} />}
@@ -413,6 +421,21 @@ function TreeSummary({ tree }: { tree: import('@openmle/omle').Tree }) {
   );
 }
 
+function RulesSummary({ node }: { node: Node }) {
+  const data = useMemo(() => readRules(node), [node]);
+  return (
+    <SectionCard label="Association rules">
+      {'error' in data ? data.error : (
+        <PropGrid>
+          <span style={styles.propKey}>Rules</span><span style={styles.propVal}>{data.rules.length}</span>
+          <span style={styles.propKey}>Distinct items</span><span style={styles.propVal}>{data.itemCount}</span>
+          <span style={styles.propKey}>Consequent items</span><span style={styles.propVal}>{data.consequentCount}</span>
+        </PropGrid>
+      )}
+    </SectionCard>
+  );
+}
+
 function EnsembleSummary({ ensemble }: { ensemble: import('@openmle/omle').TreeEnsemble }) {
   const { state } = useApp();
   // base_scores is a TensorValue (one entry per output column), not a Scalar.
@@ -565,12 +588,7 @@ function SVMSummary({ svm, onTensorClick }: { svm: import('@openmle/omle').SVM; 
 // ── Anomaly detection summary ─────────────────────────────────────────────────
 
 function AnomalySummary({ ad, onTensorClick }: { ad: AnomalyDetection; onTensorClick: (id: string) => void }) {
-  const variant = ad.isolation_forest ? 'IsolationForest'
-    : ad.one_class_svm ? 'OneClassSVM'
-    : ad.linear_one_class_svm ? 'LinearOneClassSVM'
-    : ad.local_outlier_factor ? 'LocalOutlierFactor'
-    : ad.elliptic_envelope ? 'EllipticEnvelope'
-    : '—';
+  const variant = detectorName(ad);
 
   return (
     <SectionCard label="AnomalyDetection">
@@ -687,11 +705,7 @@ function TabBar({ tabs, active, onChange }: { tabs: string[]; active: string; on
 function fmtVal(v: number | string | boolean): string {
   if (typeof v === 'string')  return `"${v}"`;
   if (typeof v === 'boolean') return String(v);
-  if (isNaN(v))               return 'NaN';
-  if (!isFinite(v))           return v > 0 ? '+∞' : '−∞';
-  if (Number.isInteger(v))    return String(v);
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0)) return v.toExponential(3);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
+  return formatNumber(v);
 }
 
 function tensorShape(t: import('@openmle/omle').Tensor | import('@openmle/omle').SparseTensor): string {
@@ -781,6 +795,7 @@ function getBodyType(node: Node): string | undefined {
 }
 
 function nodeIcon(node: Node): React.ReactNode {
+  if (isAssociationRules(node)) return '🛒';
   if (node.tree_ensemble) return <TreeEnsembleIconHtml size={18} />;
   if (node.tree)          return '🌳';
   if (node.linear)                      return 'Σ';

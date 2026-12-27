@@ -238,6 +238,38 @@ describe('buildGraphData', () => {
     expect(edges.length).toBe(0);
   });
 
+  test.each([4, 5, 6, 64])('input card previews up to five of %i features', count => {
+    const features = Array.from({ length: count }, (_, i) => ({ name: 'pixel_' + i }));
+    const input = { name: 'X', type: { dtype: 'FLOAT64' as const, shape: [-1, count] }, features };
+    const { nodes } = buildGraphData({ inputs: [input] }, null, new Set(), []);
+    const card = nodes.get('input:X')!;
+    expect(card.featureLabels).toEqual(features.slice(0, 5).map(f => f.name));
+    expect(card.featureDtypes).toHaveLength(Math.min(count, 5));
+    expect(card.hiddenFeatureCount).toBe(Math.max(0, count - 5));
+    expect(card.h).toBe(DIM.TERMINAL_H + Math.min(count, 6) * DIM.TERMINAL_FEATURE_H);
+    expect(card.portY).toBe(DIM.TERMINAL_H / 2);
+    expect(input.features).toHaveLength(count);
+  });
+
+  test('range previews count columns and preserve connections to hidden features', () => {
+    const input = { name: 'X', type: { dtype: 'FLOAT64' as const, shape: [-1, 64] },
+      features: [{ range: { prefix: 'x', start: 0, end: 64, width: 2 } }] };
+    const op = { name: 'last', inputs: [{ name: { value: 'x63' } }] };
+    const graph = buildGraphData({ inputs: [input], nodes: [op] }, null, new Set(), [], 'TB');
+    const card = graph.nodes.get('input:X')!;
+    expect(card.featureLabels).toEqual(['x00', 'x01', 'x02', 'x03', 'x04']);
+    expect(card.hiddenFeatureCount).toBe(59);
+    expect(graph.edges).toContainEqual(expect.objectContaining({ fromId: 'input:X', toId: 'node:last' }));
+    expect(graph.scopeSteps.some(step => step.addedNames.includes('x63'))).toBe(true);
+  });
+
+  test('a single scalar feature does not repeat the input name', () => {
+    const input = { name: 'age', type: { dtype: 'INT32' as const, shape: [-1] }, features: [{}] };
+    const card = buildGraphData({ inputs: [input] }, null, new Set(), []).nodes.get('input:age')!;
+    expect(card.h).toBe(DIM.TERMINAL_H);
+    expect(card.featureLabels).toBeUndefined();
+  });
+
   test('single input terminal is created', () => {
     const model = { inputs: [{ name: 'x' }] };
     const { nodes } = buildGraphData(model, null, new Set(), []);
