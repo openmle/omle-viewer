@@ -1,28 +1,24 @@
+import { ScatterChart } from './charts/FeaturePlots.tsx';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // Clustering model detail viewer.
 // Shows centroid heatmap, GMM weights/variances, and inference-time distances.
 
 import React from 'react';
 import type { Clustering } from '@openmle/omle';
+import { useModelStep } from './useModelStep.ts';
 import { useApp } from '../../App.tsx';
 import { useTheme } from '../../ThemeContext.tsx';
 import { darkHeatColor } from '../shared/heatColor.ts';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
-  nodeName: string;
   clustering: Clustering;
   featureNames?: string[];
   featureTooltips?: string[];
   inputLabel?: string | null;
 }
 
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(2);
-  return parseFloat(v.toPrecision(4)).toString();
-}
 
 // Per-column min/max for heat-mapping
 function colMinMax(data: number[], nRows: number, nCols: number): { min: number; max: number }[] {
@@ -48,11 +44,11 @@ function lightHeatColor(t: number): string {
   }
 }
 
-export function ClusteringDetailViewer({ nodeName, clustering, featureNames = [], featureTooltips, inputLabel }: Props) {
+export function ClusteringDetailViewer({ clustering, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
   const { theme } = useTheme();
   const heatColor = theme === 'dark' ? darkHeatColor : lightHeatColor;
-  const { inferenceSteps, inferenceStepIdx, model } = state;
+  const { model } = state;
 
   const isPrototype = !!clustering.prototype;
   const isGMM = !!clustering.gaussian_mixture;
@@ -112,30 +108,25 @@ export function ClusteringDetailViewer({ nodeName, clustering, featureNames = []
     : null;
 
   // ── Inference explain distances ───────────────────────────────────────────────
-  const activeStep = inferenceSteps && inferenceStepIdx >= 0 ? inferenceSteps[inferenceStepIdx] : null;
-  const explain = activeStep?.nodeId === `node:${nodeName}` && activeStep.explain?.type === 'clustering'
+  const activeStep = useModelStep();
+  const explain = activeStep?.explain?.type === 'clustering'
     ? activeStep.explain
     : null;
   const maxDist = explain ? Math.max(...explain.distances.map(d => d.distance), 1e-9) : null;
 
   return (
     <div style={s.root}>
-      {/* Props bar */}
-      <div style={s.propsRow}>
-        {([
+      <ModelHeader kind="clustering"
+        chart={centersData && nFeatures > 0 && <ScatterChart title={isGMM ? 'Component means' : 'Cluster centers'}
+          data={centersData} width={nFeatures} labels={Array.from({ length: nClusters }, (_, i) => clusterLabels[i] ?? String(i))}
+          names={featureNames} />} facts={[
           ['Variant', variant],
           ['Clusters', nClusters > 0 ? String(nClusters) : '—'],
           ['Features', nFeatures > 0 ? String(nFeatures) : '—'],
           ['Distance', String(distMeasure)],
-          ...(covType && covType !== 'COVARIANCE_TYPE_UNSPECIFIED' ? [['Cov type', covType]] : []),
-          ...(inputLabel ? [['Input', inputLabel]] : []),
-        ] as [string, string][]).map(([k, v]) => (
-          <div key={k} style={s.propCell}>
-            <span style={s.propLabel}>{k}</span>
-            <span style={s.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+          ...(covType && covType !== 'COVARIANCE_TYPE_UNSPECIFIED' ? [['Covariance', covType] as [string, string]] : []),
+          ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
+        ]} />
 
       <div style={s.body}>
         {/* GMM mixture weights bar */}
@@ -298,10 +289,6 @@ function clusterColor(ci: number, total: number): string {
 const s: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-canvas)' },
 
-  propsRow: { display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0 },
-  propCell: { display: 'flex', flexDirection: 'column', padding: '8px 16px', borderRight: '1px solid var(--t-border)' },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   body: { flex: 1, overflowY: 'auto', padding: '0 0 24px' },
 

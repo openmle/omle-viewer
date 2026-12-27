@@ -1,7 +1,7 @@
 import type { Node, OMLEModel } from '@openmle/omle';
 import type { Selection } from './state.ts';
-import { modelFeatures } from './modelFeatures.ts';
-import { compositePorts, expandRange, getBodyType } from './components/graph/layout.ts';
+import { inputFeatureRows, modelFeatures } from './modelFeatures.ts';
+import { compositePorts, getBodyType } from './components/graph/layout.ts';
 
 export interface SearchItem {
   selection: Selection;
@@ -35,10 +35,9 @@ export function indexModel(model: OMLEModel): SearchItem[] {
   visit(model.nodes ?? []);
   for (const input of model.inputs ?? []) add({ kind: 'input', id: input.name });
   for (const output of model.outputs ?? []) add({ kind: 'output', id: output.name });
-  modelFeatures(model).forEach(({ feature, source }, index) => {
-    const names = feature.range ? expandRange(feature.range) : [feature.name ?? String(index)];
-    for (const id of names) add({ kind: 'feature', id, index }, source);
-  });
+  for (const [source, rows] of inputFeatureRows(modelFeatures(model))) {
+    for (const { name, globalIndex } of rows) add({ kind: 'feature', id: name, index: globalIndex }, source);
+  }
   model.tensor_entries?.forEach(({ id }, index) => add({ kind: 'tensor', id, index }));
   return items;
 }

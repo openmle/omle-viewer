@@ -1,3 +1,6 @@
+import { WeightChart } from './charts/Connections.tsx';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // Neural network (MLP) detail viewer.
 // Props bar + architecture flow diagram + per-layer weight heatmap.
 
@@ -6,10 +9,9 @@ import type { NeuralNetwork, DenseLayer, OMLEModel } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
 import { useTheme } from '../../ThemeContext.tsx';
 import { darkHeatColor, lightHeatColor } from '../shared/heatColor.ts';
-import { tvTensor } from '../shared/tensorValue.ts';
+import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
-  nodeName: string;
   nn: NeuralNetwork;
   featureNames?: string[];
   featureTooltips?: string[];
@@ -21,32 +23,10 @@ interface Props {
 const MAX_COLS = 64;
 const MAX_ROWS = 64;
 
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(3);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
-}
-
-function resolveWeights(model: OMLEModel | null | undefined, layer: DenseLayer): { data: number[]; outW: number; inW: number } | null {
-  const t = tvTensor(layer.weights, model);
-  if (!t) return null;
-  const data = (t.float64_data as number[] | undefined) ?? (t.float32_data as number[] | undefined);
-  if (!data) return null;
-  const shape = t.type?.shape?.map(Number) ?? [];
-  return { data, outW: shape[0] ?? 0, inW: shape[1] ?? data.length };
-}
-
-function resolveBias(model: OMLEModel | null | undefined, layer: DenseLayer): number[] | null {
-  const t = tvTensor(layer.bias, model);
-  if (!t) return null;
-  return (t.float64_data as number[] | undefined) ?? (t.float32_data as number[] | undefined) ?? null;
-}
 
 function layerShape(model: OMLEModel | null | undefined, layer: DenseLayer): { outW: number; inW: number } {
-  const w = resolveWeights(model, layer);
-  return w ? { outW: w.outW, inW: w.inW } : { outW: 0, inW: 0 };
+  const [outW = 0, inW = 0] = tvShape(layer.weights, model);
+  return { outW, inW };
 }
 
 function shortAct(act: string): string {
@@ -66,7 +46,7 @@ function truncate(s: string, n: number): string {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = [], featureTooltips, inputLabel }: Props) {
+export function NeuralNetworkViewer({ nn, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
   const { theme } = useTheme();
   const heatColor = theme === 'dark' ? darkHeatColor : lightHeatColor;
@@ -86,8 +66,8 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
   const propsBar: [string, string][] = [
     ['Task',       nn.task_type ?? '—'],
     ['Layers',     String(layers.length)],
-    ['In width',   String(inputWidth)],
-    ['Out width',  String(outputWidth)],
+    ['Input width',   String(inputWidth)],
+    ['Output width',  String(outputWidth)],
     ['Parameters', totalParams.toLocaleString()],
     ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
   ];
@@ -95,14 +75,14 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
   // Selected layer
   const activeLayer  = layers[selectedIdx];
   const activeShape  = shapes[selectedIdx] ?? { outW: 0, inW: 0 };
-  const activeW      = activeLayer ? resolveWeights(model, activeLayer) : null;
-  const activeBias   = activeLayer ? resolveBias(model, activeLayer) : null;
+  const activeW      = tvFloats(activeLayer?.weights, model);
+  const activeBias   = tvFloats(activeLayer?.bias, model);
   const { outW, inW } = activeShape;
 
   // Heat normalization: symmetric around 0
   let absMax = 1e-9;
   if (activeW) {
-    for (const v of activeW.data) absMax = Math.max(absMax, Math.abs(v));
+    for (const v of activeW) absMax = Math.max(absMax, Math.abs(v));
   }
 
   // Column labels: feature names for layer 0, otherwise unit indices
@@ -115,15 +95,8 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
 
   return (
     <div style={s.root}>
-      {/* Props bar */}
-      <div style={s.propsRow}>
-        {propsBar.map(([k, v]) => (
-          <div key={k} style={s.propCell}>
-            <span style={s.propLabel}>{k}</span>
-            <span style={s.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+      <ModelHeader kind="neural_network"
+        chart={activeW && inW > 0 && <WeightChart layer={selectedIdx} data={activeW} width={inW} names={featureNames} />} facts={propsBar} />
 
       {/* Architecture flow */}
       <div style={s.arch}>
@@ -136,7 +109,7 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
               return (
                 <React.Fragment key={i}>
                   {i > 0 && <div style={s.arrow}>→</div>}
-                  <div
+                  <button type="button" aria-pressed={active}
                     style={{ ...s.box, ...(active ? s.boxActive : {}) }}
                     onClick={() => setSelectedIdx(i)}
                     title={`${label}: ${lIn}→${lOut}, ${layer.activation}${layer.bias ? ', bias' : ''}`}
@@ -145,7 +118,7 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
                     <span style={s.boxDim}>{lIn}→{lOut}</span>
                     <span style={s.boxAct}>{shortAct(layer.activation)}</span>
                     {layer.bias && <span style={s.boxBias}>+b</span>}
-                  </div>
+                  </button>
                 </React.Fragment>
               );
             })}
@@ -179,7 +152,7 @@ export function NeuralNetworkViewer({ nodeName: _nodeName, nn, featureNames = []
                 <div key={ri} style={s.heatRow}>
                   <span style={s.rowLabel}>{`u${ri}`}</span>
                   {Array.from({ length: Math.min(inW, MAX_COLS) }, (_, ci) => {
-                    const w = activeW.data[ri * inW + ci];
+                    const w = activeW[ri * inW + ci];
                     const t = (w + absMax) / (2 * absMax);
                     return (
                       <span
@@ -243,10 +216,6 @@ const s: Record<string, React.CSSProperties> = {
     background: 'var(--t-canvas)', fontFamily: '"Inter","Segoe UI",system-ui,sans-serif',
   },
 
-  propsRow:  { display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0, flexWrap: 'wrap' },
-  propCell:  { display: 'flex', flexDirection: 'column', padding: '8px 16px', borderRight: '1px solid var(--t-border)' },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   arch:       { flexShrink: 0, borderBottom: '1px solid var(--t-border)', padding: '12px 16px' },
   archScroll: { overflowX: 'auto' },
@@ -257,12 +226,12 @@ const s: Record<string, React.CSSProperties> = {
   box: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
     padding: '8px 12px', borderRadius: 6,
-    border: '1px solid var(--t-border)', background: 'var(--t-node-bg)',
+    border: '1px solid var(--t-border)', background: 'var(--t-surface)', font: 'inherit',
     cursor: 'pointer', flexShrink: 0, minWidth: 80,
     transition: 'border-color 0.12s, background 0.12s',
   },
   boxActive: {
-    border: '1.5px solid var(--t-edge-out)', background: 'var(--t-ok-bg)',
+    border: '1px solid var(--t-accent)', background: 'var(--t-active)',
   },
   boxLabel: { fontSize: 11, fontWeight: 600, color: 'var(--t-text)', whiteSpace: 'nowrap' },
   boxDim:   { fontSize: 10, color: 'var(--t-text4)', fontFamily: 'monospace', whiteSpace: 'nowrap' },

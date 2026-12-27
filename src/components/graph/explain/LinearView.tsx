@@ -1,3 +1,4 @@
+import { formatNumber as fmt } from '../../shared/formatNumber.ts';
 import React from 'react';
 import type { LinearExplain } from '@openmle/omle';
 
@@ -14,13 +15,6 @@ const C = {
   rowAlt:   'var(--t-hover)',
 } as const;
 
-function fmt(v: number, digits = 4): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(2);
-  return v.toPrecision(digits).replace(/\.?0+$/, '');
-}
 
 function ContribBar({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.min(1, Math.abs(value) / max) * 100 : 0;

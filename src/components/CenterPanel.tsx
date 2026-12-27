@@ -1,10 +1,11 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
+import type { ModelView } from '../modelViewer.ts';
 import type { Selection } from '../state.ts';
 import { ModelSearch } from './ModelSearch.tsx';
 import { ignoreShortcut, shortcuts } from './shortcuts.ts';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
-import { modelFeatures } from '../modelFeatures.ts';
-import type { Feature, OMLEModel, Node } from '@openmle/omle';
+import { resolveFeatureContext } from './featureContext.ts';
+import type { OMLEModel } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { BreadcrumbBar } from './BreadcrumbBar.tsx';
 import { GraphCanvas } from './graph/GraphCanvas.tsx';
@@ -15,223 +16,49 @@ import { LinearDetailViewer } from './views/LinearDetailViewer.tsx';
 import { NaiveBayesDetailViewer } from './views/NaiveBayesDetailViewer.tsx';
 import { SVMDetailViewer } from './views/SVMDetailViewer.tsx';
 import { NeuralNetworkViewer } from './views/NeuralNetworkViewer.tsx';
+import { findNodeAtPath } from './graph/layout.ts';
+import { AnomalyDetectionViewer } from './views/AnomalyDetectionViewer.tsx';
+import { AssociationRulesViewer } from './views/AssociationRulesViewer.tsx';
 import { KNNViewer } from './views/KNNViewer.tsx';
 import { OMLEIconHtml } from './shared/OMLEIcon.tsx';
 import { JsonView } from './shared/JsonView.tsx';
-import { tvShape } from './shared/tensorValue.ts';
 
-function buildFeatureNames(features: Feature[]): string[] {
-  const names: string[] = [];
-  let col = 0;
-  for (const f of features) {
-    if (f.range) {
-      const { prefix, start = 0, end } = f.range;
-      const count = end - start;
-      for (let k = start; k < end; k++) {
-        names[col++] = count === 1 ? prefix : `${prefix}${k}`;
-      }
-    } else {
-      names[col++] = f.name ?? `f${col - 1}`;
+function ModelDetail({ model, view }: { model: OMLEModel; view: ModelView }) {
+  const { nodeName, compositePath } = view;
+  const scope = compositePath.length
+    ? findNodeAtPath(model.nodes ?? [], compositePath.slice(0, -1), compositePath[compositePath.length - 1])?.composite
+    : model;
+  const node = scope?.nodes?.find(n => n.name === nodeName);
+  if (!node) return <ErrorView msg={`Node "${nodeName}" not found`} />;
+
+  const ctx = resolveFeatureContext({ ...model, nodes: scope?.nodes }, node);
+  const features = { featureNames: ctx.names, featureTooltips: ctx.tooltips, inputLabel: ctx.inputLabel };
+  switch (view.kind) {
+    case 'tree_ensemble':
+      return node.tree_ensemble && <EnsembleViewer nodeName={nodeName} compositePath={compositePath} ensemble={node.tree_ensemble} {...features} />;
+    case 'tree': {
+      const tree = node.tree_ensemble?.trees?.[view.treeIndex] ?? (view.treeIndex === 0 ? node.tree : undefined);
+      return tree
+        ? <TreeViewer treeIndex={view.treeIndex} tree={tree} ensemble={node.tree_ensemble} standalone={!!node.tree} {...features} />
+        : <ErrorView msg={`Tree ${view.treeIndex} not found in "${nodeName}"`} />;
     }
+    case 'clustering':
+      return node.clustering && <ClusteringDetailViewer clustering={node.clustering} {...features} />;
+    case 'linear':
+      return node.linear && <LinearDetailViewer linear={node.linear} {...features} />;
+    case 'naive_bayes':
+      return node.naive_bayes && <NaiveBayesDetailViewer nb={node.naive_bayes} {...features} />;
+    case 'svm':
+      return node.svm && <SVMDetailViewer svm={node.svm} {...features} />;
+    case 'neural_network':
+      return node.neural_network && <NeuralNetworkViewer nn={node.neural_network} {...features} />;
+    case 'anomaly_detection':
+      return node.anomaly_detection && <AnomalyDetectionViewer node={node} detector={node.anomaly_detection} featureNames={ctx.names} />;
+    case 'association_rules':
+      return <AssociationRulesViewer node={node} />;
+    case 'knn':
+      return <KNNViewer node={node} {...features} />;
   }
-  return names;
-}
-
-// Build a map from every intermediate tensor name to its producing Node.
-function buildProducerMap(model: OMLEModel, excludeName: string): Map<string, Node> {
-  const map = new Map<string, Node>();
-  for (const n of model.nodes ?? []) {
-    if (n.name === excludeName) continue;
-    for (const out of n.outputs ?? []) map.set(out.name, n);
-  }
-  return map;
-}
-
-// Infer the column count for a tensor named `tensorName` that is produced by
-// `producingNode`.  Returns 0 if the count cannot be determined.
-// `producers` is the full producer map, used to recurse through Concat nodes.
-function inferColCount(
-  tensorName: string,
-  producingNode: Node,
-  producers: Map<string, Node>,
-  schemaColCount: number,
-  depth = 0,
-): number {
-  if (depth > 10) return 0;  // guard against cycles
-
-  // 1. Output type shape on the NodeOutput (rarely populated by converters)
-  const outSpec = (producingNode.outputs ?? []).find(o => o.name === tensorName);
-  const shape = outSpec?.type?.shape ?? [];
-  if (shape.length >= 2) {
-    const k = Number(shape[shape.length - 1]);
-    if (k > 0) return k;
-  }
-
-  // 2. 1-D parameter attribute tensors (mean, scale, data_min, …)
-  for (const attr of producingNode.attributes ?? []) {
-    const t = attr.tensor;
-    if (!t) continue;
-    const attrShape = t.type?.shape ?? [];
-    if (attrShape.length === 1 && Number(attrShape[0]) > 1) return Number(attrShape[0]);
-    const len =
-      (t.float64_data as number[] | undefined)?.length ??
-      (t.float32_data as number[] | undefined)?.length ??
-      (t.int64_data   as number[] | undefined)?.length ??
-      (t.int32_data   as number[] | undefined)?.length ?? 0;
-    if (len > 1) return len;
-  }
-
-  // 3. Concat / pass-through: sum up the column counts of each of the node's inputs
-  if (producingNode.op === 'Concat' || producingNode.op === 'TakeSlots') {
-    let total = 0;
-    for (const inp of producingNode.inputs ?? []) {
-      const inpNames: string[] = inp.name
-        ? [inp.name.value]
-        : inp.range
-        ? (() => {
-            const { prefix, start = 0, end, width = 0 } = inp.range!;
-            return Array.from({ length: end - start }, (_, i) =>
-              `${prefix}${width > 0 ? String(start + i).padStart(width, '0') : start + i}`);
-          })()
-        : [];
-      for (const n of inpNames) {
-        const p = producers.get(n);
-        total += p ? inferColCount(n, p, producers, schemaColCount, depth + 1) : schemaColCount;
-      }
-    }
-    return total;
-  }
-
-  return 0;
-}
-
-// Infer the expected number of input columns from the node's own parameter tensors
-// (e.g. coefficient shape for Linear). Returns 0 if not determinable.
-function inferNodeExpectedInputCols(model: OMLEModel, node: Node): number {
-  if (node.linear) {
-    const shape = tvShape(node.linear.coefficients, model);
-    if (shape.length >= 2) return shape[1];
-    if (shape.length === 1) return shape[0];
-  }
-  if (node.neural_network) {
-    const firstLayer = node.neural_network.layers?.[0];
-    const shape = tvShape(firstLayer?.weights, model);
-    if (shape.length >= 2) return shape[1];
-  }
-  if (node.tree_ensemble || node.tree) {
-    const trees = node.tree_ensemble?.trees ?? (node.tree ? [node.tree] : []);
-    let maxFeat = -1;
-    for (const tree of trees) {
-      for (const f of tree.split_feature ?? []) {
-        if (f > maxFeat) maxFeat = f;
-      }
-    }
-    if (maxFeat >= 0) return maxFeat + 1;
-  }
-  return 0;
-}
-
-function expandInputNames(inp: import('@openmle/omle').NodeInput): string[] {
-  if (inp.name) return [inp.name.value];
-  if (inp.range) {
-    const { prefix, start = 0, end, width = 0 } = inp.range;
-    return Array.from({ length: end - start }, (_, i) =>
-      `${prefix}${width > 0 ? String(start + i).padStart(width, '0') : start + i}`);
-  }
-  return [];
-}
-
-// Feature display context returned by resolveFeatureContext.
-// - names: bare labels for column/row display
-// - tooltips: fully-qualified labels for hover (may equal names)
-// - inputLabel: the single intermediate tensor name that feeds this node,
-//   or null when the input is the raw model input (no qualification needed)
-export interface FeatureContext {
-  names: string[];
-  tooltips: string[];
-  inputLabel: string | null;
-}
-
-// Returns FeatureContext for the node's flattened input slot space.
-// - Raw model inputs → schema feature names, no inputLabel
-// - Single intermediate tensor with explicit field_names → bare names + tooltip qualified with tensor name
-// - Single intermediate tensor without field_names → "{tensor}0/1/…" names (already encode source)
-// - Multiple intermediate tensors → names encode source per-tensor, no inputLabel
-function resolveFeatureContext(model: OMLEModel, node: Node): FeatureContext {
-  const producers = buildProducerMap(model, node.name);
-  const schemaNames = buildFeatureNames(modelFeatures(model).map(f => f.feature));
-
-  let intermediateCount = 0;
-  let singleIntermediateName: string | null = null;
-  for (const inp of node.inputs ?? []) {
-    for (const name of expandInputNames(inp)) {
-      if (producers.has(name)) {
-        intermediateCount++;
-        singleIntermediateName = name;
-      }
-    }
-  }
-  const singleFallbackCols = intermediateCount === 1
-    ? inferNodeExpectedInputCols(model, node)
-    : 0;
-
-  const names: string[] = [];
-  const qualify: boolean[] = [];  // parallel to names: true → qualify tooltip with inputLabel
-
-  for (const inp of node.inputs ?? []) {
-    for (const name of expandInputNames(inp)) {
-      const producingNode = producers.get(name);
-      if (!producingNode) {
-        if (schemaNames.length > 0) {
-          names.push(...schemaNames);
-          schemaNames.forEach(() => qualify.push(false));
-        } else {
-          // No schema — derive names from the raw input tensor name + column index
-          const colCount = inferNodeExpectedInputCols(model, node);
-          if (colCount > 1) {
-            for (let i = 0; i < colCount; i++) { names.push(`${name}${i}`); qualify.push(false); }
-          } else {
-            names.push(name);
-            qualify.push(false);
-          }
-        }
-        continue;
-      }
-
-      const outSpec = (producingNode.outputs ?? []).find(o => o.name === name);
-      if (outSpec?.field_names && outSpec.field_names.length > 0) {
-        for (const fieldName of outSpec.field_names) {
-          const fieldProducer = producers.get(fieldName);
-          const colCount = fieldProducer
-            ? inferColCount(fieldName, fieldProducer, producers, schemaNames.length)
-            : 1;  // raw model input → scalar / 1-column
-          if (colCount > 1) {
-            for (let i = 0; i < colCount; i++) { names.push(`${fieldName}${i}`); qualify.push(false); }
-          } else {
-            names.push(fieldName);
-            qualify.push(true);
-          }
-        }
-        continue;
-      }
-
-      let colCount = inferColCount(name, producingNode, producers, schemaNames.length);
-      if (colCount === 0) colCount = singleFallbackCols;
-      if (colCount > 1) {
-        for (let i = 0; i < colCount; i++) { names.push(`${name}${i}`); qualify.push(false); }
-      } else {
-        names.push(name);
-        qualify.push(false);
-      }
-    }
-  }
-
-  const inputLabel = intermediateCount === 1 ? singleIntermediateName : null;
-  const tooltips = names.map((n, i) =>
-    qualify[i] && inputLabel ? `${inputLabel}.${n}` : n,
-  );
-
-  return { names, tooltips, inputLabel };
 }
 
 interface CenterPanelProps {
@@ -285,75 +112,9 @@ export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspe
   const currentView = navHistory[navCursor]?.view ?? { kind: 'top_graph' };
   const isGraphView = currentView.kind === 'top_graph' || currentView.kind === 'composite';
 
-  // Resolve detail view for non-graph nav entries
-  let detailView: React.ReactNode = null;
-  switch (currentView.kind) {
-    case 'tree_ensemble': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.tree_ensemble
-        ? <EnsembleViewer nodeName={currentView.nodeName} ensemble={node.tree_ensemble} featureNames={ctx.names} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'tree': {
-      const node = model.nodes?.find(n => n.name === currentView.ensembleName);
-      const tree = node?.tree_ensemble?.trees?.[currentView.treeIndex] ?? (currentView.treeIndex === 0 ? node?.tree : undefined);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = tree
-        ? <TreeViewer ensembleName={currentView.ensembleName} treeIndex={currentView.treeIndex} tree={tree} ensemble={node?.tree_ensemble ?? undefined} featureNames={ctx.names} inputLabel={ctx.inputLabel} standalone={Boolean(node?.tree && !node?.tree_ensemble)} />
-        : <ErrorView msg={`Tree ${currentView.treeIndex} not found in "${currentView.ensembleName}"`} />;
-      break;
-    }
-    case 'clustering': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.clustering
-        ? <ClusteringDetailViewer nodeName={currentView.nodeName} clustering={node.clustering} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'linear': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.linear
-        ? <LinearDetailViewer nodeName={currentView.nodeName} linear={node.linear} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'naive_bayes': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.naive_bayes
-        ? <NaiveBayesDetailViewer nodeName={currentView.nodeName} nb={node.naive_bayes} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'svm': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.svm
-        ? <SVMDetailViewer nodeName={currentView.nodeName} svm={node.svm} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'neural_network': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node?.neural_network
-        ? <NeuralNetworkViewer nodeName={currentView.nodeName} nn={node.neural_network} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-    case 'knn': {
-      const node = model.nodes?.find(n => n.name === currentView.nodeName);
-      const ctx = node ? resolveFeatureContext(model, node) : { names: [], tooltips: [], inputLabel: null };
-      detailView = node
-        ? <KNNViewer node={node} featureNames={ctx.names} featureTooltips={ctx.tooltips} inputLabel={ctx.inputLabel} />
-        : <ErrorView msg={`Node "${currentView.nodeName}" not found`} />;
-      break;
-    }
-  }
+  const detailView = isGraphView ? null : (
+    <ModelDetail key={JSON.stringify(currentView)} model={model} view={currentView} />
+  );
 
   const graphVisible = isGraphView && !showJsonEditor;
 

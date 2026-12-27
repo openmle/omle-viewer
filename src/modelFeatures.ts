@@ -47,3 +47,30 @@ export function expandFeatures(features: Feature[], limit = Infinity): FlatFeatu
   }
   return result;
 }
+
+export function featureSource(features: ModelFeature[], selection: { id: string; index?: number }) {
+  const entry = selection.index !== undefined
+    ? features[selection.index]
+    : features.find(({ feature }, i) => (feature.name ?? String(i)) === selection.id);
+  return entry?.source;
+}
+
+export interface InputFeatureRow extends FlatFeature {
+  // A range shares a selection index. Its expanded name identifies the column.
+  globalIndex: number;
+}
+
+export function inputFeatureRows(features: ModelFeature[], source?: string) {
+  const groups = new Map<string, InputFeatureRow[]>();
+  features.forEach(({ feature, source: input }, globalIndex) => {
+    if (source !== undefined && input !== source) return;
+    const rows = groups.get(input) ?? [];
+    if (feature.range) {
+      for (const column of expandFeatures([feature])) rows.push({ ...column, globalIndex });
+    } else {
+      rows.push({ feature, name: feature.name ?? String(globalIndex), globalIndex });
+    }
+    groups.set(input, rows);
+  });
+  return groups;
+}

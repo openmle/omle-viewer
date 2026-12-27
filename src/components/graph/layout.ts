@@ -3,9 +3,10 @@
 
 import type {
   OMLEModel, Node, TensorType, MeasureLevel, OutputRole,
-  NameRange, Feature,
+  NameRange,
 } from '@openmle/omle';
-import { modelFeatures } from '../../modelFeatures.ts';
+import { isAssociationRules } from '../../associationRules.ts';
+import { inputFeatureRows, modelFeatures, type InputFeatureRow } from '../../modelFeatures.ts';
 import type { ValidationResult } from '@openmle/omle';
 
 // ── Dimension constants ───────────────────────────────────────────────────────
@@ -17,6 +18,7 @@ export const DIM = {
   TERMINAL_W: 176,
   TERMINAL_H: 58,
   TERMINAL_FEATURE_H: 17,
+  INPUT_FEATURE_LIMIT: 5,
   PORT_R: 5,
   H_GAP: 84,
   V_GAP: 20,
@@ -51,6 +53,7 @@ export interface GNode {
   x: number; y: number; w: number; h: number;
   terminalType?: TensorType;
   featureLabels?: string[];
+  hiddenFeatureCount?: number;
   featureDtypes?: string[];   // parallel to featureLabels — dtype string per feature row
   isComposite: boolean;
   collapsed: boolean;
@@ -207,14 +210,13 @@ function buildModelGraph(
     producers.set(inp.name, id);
   }
 
-  // Schema feature name aliasing
-  for (const { feature: feat, source: src } of modelFeatures(model)) {
-    const names = feat.name
-      ? [feat.name]
-      : feat.range ? expandRange(feat.range) : [];
-    const srcProducer = producers.get(src) ?? `input:${src}`;
-    for (const n of names) {
-      if (!producers.has(n)) producers.set(n, srcProducer);
+  // Only the card preview is limited. Every named feature remains an edge source.
+  for (const [source, rows] of inputFeatureRows(modelFeatures(model))) {
+    const input = nodes.get(`input:${source}`);
+    if (!input) continue;
+    attachInputFeatures(input, rows);
+    for (const { feature, name } of rows) {
+      if ((feature.name || feature.range) && !producers.has(name)) producers.set(name, input.id);
     }
   }
 
@@ -294,7 +296,6 @@ function buildModelGraph(
     });
   }
 
-  attachInputFeatures(nodes, model);
   // Size each terminal column to its widest label, including feature rows.
   const widths = { input: 128, output: 128 };
   for (const node of nodes.values()) {
@@ -315,6 +316,20 @@ function buildModelGraph(
 
 // ── Composite drill-down graph ────────────────────────────────────────────────
 
+export function findNodeAtPath(
+  nodes: Node[],
+  compositePath: string[],
+  name: string,
+): Node | undefined {
+  let scope = nodes;
+  for (const step of compositePath) {
+    const parent = scope.find(n => n.name === step);
+    if (!parent?.composite?.nodes) return undefined;
+    scope = parent.composite.nodes;
+  }
+  return scope.find(n => n.name === name);
+}
+
 function buildCompositeGraph(
   model: OMLEModel,
   validation: ValidationResult | null,
@@ -322,16 +337,7 @@ function buildCompositeGraph(
   path: string[],
   direction: 'LR' | 'TB' = 'LR',
 ): GraphData {
-  // Resolve the composite node by following the path through nested composites
-  let currentNodes: Node[] = model.nodes ?? [];
-  let compositeNode: Node | null = null;
-
-  for (const name of path) {
-    compositeNode = currentNodes.find(n => n.name === name) ?? null;
-    if (!compositeNode) break;
-    currentNodes = compositeNode.composite?.nodes ?? [];
-  }
-
+  const compositeNode = findNodeAtPath(model.nodes ?? [], path.slice(0, -1), path[path.length - 1]);
   if (!compositeNode?.composite) {
     return { nodes: new Map(), edges: [], bbox: { w: 200, h: 100 }, scopeSteps: [] };
   }
@@ -499,6 +505,7 @@ export function getBodyType(node: Node): string | null {
   if (node.neural_network) return 'NeuralNet';
   if (node.naive_bayes) return 'NaiveBayes';
   if (node.clustering) return 'Cluster';
+  if (node.anomaly_detection) return 'AnomalyDetection';
   if (node.svm) return 'SVM';
   if (node.composite) return 'Composite';
   if (node.op) return node.op;
@@ -506,6 +513,8 @@ export function getBodyType(node: Node): string | null {
 }
 
 export function getIcon(node: Node): string {
+  if (node.anomaly_detection) return '🔍';
+  if (isAssociationRules(node)) return '🛒';
   if (node.tree_ensemble) return '🌳';
   if (node.tree) return '🌳';
   if (node.linear) return 'Σ';
@@ -543,57 +552,24 @@ function mkTerminal(id: string, kind: 'input' | 'output', name: string, type?: T
   };
 }
 
-function featureLabel(f: Feature): string {
-  if (f.range) {
-    const start = f.range.start ?? 0;
-    const count = f.range.end - start;
-    if (count === 1) return f.range.prefix;
-    return `${f.range.prefix}[${start}…${f.range.end - 1}]`;
-  }
-  return f.name ?? '';
-}
+function attachInputFeatures(input: GNode, rows: InputFeatureRow[]) {
+  // A scalar input already shows its single feature name in the header.
+  if (!rows.length || (rows.length === 1 && rows[0].name === input.label)) return;
 
-function attachInputFeatures(nodes: Map<string, GNode>, model: OMLEModel) {
-  const inputs = model.inputs ?? [];
-  if (inputs.length === 0) return;
-  const inputNames = new Set(inputs.map(i => i.name));
-
-  // Collect features per input
-  const byInput = new Map<string, Array<{ f: Feature; label: string }>>();
-  for (const { feature: f, source } of modelFeatures(model)) {
-    const inp: string | null = inputNames.has(source) ? source : null;
-    if (!inp) continue;
-    const arr = byInput.get(inp) ?? [];
-    arr.push({ f, label: featureLabel(f) });
-    byInput.set(inp, arr);
-  }
-
-  for (const inp of inputs) {
-    const entries = byInput.get(inp.name) ?? [];
-    // Show if multiple features, or if single feature whose name differs from the input
-    const trivial = entries.length === 1 && entries[0].f.name === inp.name && !entries[0].f.range;
-    if (entries.length === 0 || trivial) continue;
-
-    const labels = entries.map(e => e.label);
-    // A feature has its input's type; the measure level refines the colour.
-    const inputType = inp.type?.dtype;
-    const dtypes = entries.map(e => {
-      if (inputType === 'STRING') return 'STRING';
-      switch (e.f.measure_level) {
-        case 'CONTINUOUS': return '';
-        case 'NOMINAL':    return 'STRING';
-        case 'ORDINAL':    return 'INT64';
-        case 'FLAG':       return 'BOOL';
-        default:           return '';
-      }
-    });
-    const n = nodes.get(`input:${inp.name}`);
-    if (!n) continue;
-    n.featureLabels = labels;
-    n.featureDtypes = dtypes;
-    n.h = DIM.TERMINAL_H + labels.length * DIM.TERMINAL_FEATURE_H;
-    // portY stays at TERMINAL_H/2 so edges connect to the header area, not the extended body
-  }
+  const preview = rows.slice(0, DIM.INPUT_FEATURE_LIMIT);
+  input.featureLabels = preview.map(row => row.name);
+  input.featureDtypes = preview.map(({ feature }) => {
+    if (input.terminalType?.dtype === 'STRING') return 'STRING';
+    switch (feature.measure_level) {
+      case 'NOMINAL': return 'STRING';
+      case 'ORDINAL': return 'INT64';
+      case 'FLAG': return 'BOOL';
+      default: return '';
+    }
+  });
+  input.hiddenFeatureCount = rows.length - preview.length;
+  const visibleRows = preview.length + (input.hiddenFeatureCount ? 1 : 0);
+  input.h = DIM.TERMINAL_H + visibleRows * DIM.TERMINAL_FEATURE_H;
 }
 
 function expandInputs(inputs: Array<{ name?: { value: string }; range?: NameRange }>): string[] {

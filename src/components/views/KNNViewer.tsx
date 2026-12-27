@@ -1,8 +1,13 @@
+import { ScatterChart } from './charts/FeaturePlots.tsx';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // KNN node viewer.
 // Shows props bar, class distribution (classification), and per-feature statistics.
 
 import React from 'react';
 import type { Node, OMLEModel, Attribute } from '@openmle/omle';
+import { tensorToData } from '@openmle/omle';
+import { tvTensor } from '../shared/tensorValue.ts';
 import { useApp } from '../../App.tsx';
 
 interface Props {
@@ -22,30 +27,10 @@ function resolveAttrData(
   attr: Attribute | undefined,
   model: OMLEModel | null | undefined,
 ): { data: Float64Array; shape: number[] } | null {
-  if (!attr) return null;
-  if (attr.tensor) {
-    const raw = (attr.tensor.float64_data ?? attr.tensor.float32_data) as number[] | undefined;
-    if (!raw) return null;
-    const shape = attr.tensor.type?.shape?.map(Number) ?? [raw.length];
-    return { data: new Float64Array(raw), shape };
-  }
-  if (attr.tensor_ref) {
-    const entry = model?.tensor_entries?.find(e => e.id === attr.tensor_ref!.id);
-    if (!entry?.dense) return null;
-    const raw = (entry.dense.float64_data ?? entry.dense.float32_data) as number[] | undefined;
-    if (!raw) return null;
-    const shape = entry.dense.type?.shape?.map(Number) ?? [raw.length];
-    return { data: new Float64Array(raw), shape };
-  }
-  return null;
-}
-
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(3);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
+  const tensor = tvTensor(attr, model);
+  if (!tensor) return null;
+  const { data, shape } = tensorToData(tensor);
+  return { data: Float64Array.from(data as ArrayLike<number>, Number), shape: shape.length ? shape : [data.length] };
 }
 
 function fmtInt(v: number): string {
@@ -131,15 +116,9 @@ export function KNNViewer({ node, featureNames = [], featureTooltips, inputLabel
 
   return (
     <div style={s.root}>
-      {/* Props bar */}
-      <div style={s.propsRow}>
-        {propsBar.map(([k, v]) => (
-          <div key={k} style={s.propCell}>
-            <span style={s.propLabel}>{k}</span>
-            <span style={s.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+      <ModelHeader kind="knn"
+        chart={trainX && nFeat > 0 && <ScatterChart title="Training samples" names={featureNames} data={trainX} width={nFeat}
+          groups={isClassify ? trainY ?? undefined : undefined} targets={!isClassify ? trainY ?? undefined : undefined} />} facts={propsBar} />
 
       <div style={s.body}>
         {/* Class distribution */}
@@ -252,10 +231,6 @@ const s: Record<string, React.CSSProperties> = {
     background: 'var(--t-canvas)', fontFamily: '"Inter","Segoe UI",system-ui,sans-serif',
   },
 
-  propsRow:  { display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0, flexWrap: 'wrap' },
-  propCell:  { display: 'flex', flexDirection: 'column', padding: '8px 16px', borderRight: '1px solid var(--t-border)' },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   body: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0 },
 

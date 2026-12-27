@@ -176,7 +176,7 @@ function formatNum(v: number): string {
   if (!isFinite(v)) return v > 0 ? '∞' : '-∞';
   if (Number.isInteger(v)) return String(v);
   if (Math.abs(v) >= 1e6 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(4);
-  return v.toPrecision(6).replace(/\.?0+$/, '');
+  return String(Number(v.toPrecision(6)));
 }
 
 const styles: Record<string, React.CSSProperties> = {

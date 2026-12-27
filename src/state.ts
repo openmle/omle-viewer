@@ -1,3 +1,4 @@
+import type { ModelView } from './modelViewer.ts';
 // App state — loaded model, selection, validation results, execution logs.
 
 import { sampleJson } from './inferenceForm.ts';
@@ -12,14 +13,7 @@ import type { ValidationResult } from '@openmle/omle';
 export type DrillView =
   | { kind: 'top_graph' }
   | { kind: 'composite'; compositePath: string[] }
-  | { kind: 'tree_ensemble'; nodeName: string }
-  | { kind: 'tree'; ensembleName: string; treeIndex: number }
-  | { kind: 'clustering'; nodeName: string }
-  | { kind: 'linear'; nodeName: string }
-  | { kind: 'naive_bayes'; nodeName: string }
-  | { kind: 'svm'; nodeName: string }
-  | { kind: 'neural_network'; nodeName: string }
-  | { kind: 'knn'; nodeName: string };
+  | ModelView;
 
 export interface NavEntry {
   view: DrillView;

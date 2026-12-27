@@ -1,16 +1,14 @@
+import { isAssociationRules } from '../associationRules.ts';
 import { FONT } from './typography.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { modelFeatures, type ModelFeature } from '../modelFeatures.ts';
+import { inputFeatureRows, modelFeatures } from '../modelFeatures.ts';
 
 declare const __APP_VERSION__: string;
-import type { Feature, InputSpec } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { VerificationIcon } from './views/VerificationView.tsx';
 import { useTheme } from '../ThemeContext.tsx';
 import type { Selection } from '../state.ts';
 import { OMLEIconHtml, TreeEnsembleIconHtml, NeuralNetworkIconHtml } from './shared/OMLEIcon.tsx';
-
-const EMPTY_INPUTS: InputSpec[] = [];
 
 export function Sidebar() {
   const { state, dispatch, loadFile, verification } = useApp();
@@ -32,12 +30,7 @@ export function Sidebar() {
     return next;
   });
 
-  const inputs = model?.inputs ?? EMPTY_INPUTS;
-  const allFeatures = useMemo(() => modelFeatures(model), [model]);
-  const { byInput: featuresByInput, orphans: orphanFeatures } = useMemo(
-    () => groupFeaturesByInput(inputs, allFeatures),
-    [inputs, allFeatures],
-  );
+  const featuresByInput = useMemo(() => inputFeatureRows(modelFeatures(model)), [model]);
 
   if (!model) {
     return (
@@ -109,9 +102,7 @@ export function Sidebar() {
         {(model.inputs?.length ?? 0) > 0 && (
           <NavSection label="Inputs" count={model.inputs!.length}>
             {model.inputs!.map((inp, i) => {
-              const featureEntries = (featuresByInput.get(inp.name) ?? [])
-                .filter(({ feature: f }) => f.name !== inp.name);
-              const items = expandFeaturesToItems(featureEntries);
+              const items = (featuresByInput.get(inp.name) ?? []).filter(item => item.name !== inp.name);
               const MAX = 20;
               const expanded = expandedInputs.has(inp.name);
               return (
@@ -128,10 +119,10 @@ export function Sidebar() {
                   />
                   {expanded && items.slice(0, MAX).map(item => (
                     <FeatureNavItem
-                      key={item.id}
-                      label={item.label}
-                      active={isSelected('feature', item.id)}
-                      onClick={() => select({ kind: 'feature', id: item.id, index: item.globalIndex })}
+                      key={item.globalIndex + '/' + item.name}
+                      label={item.name}
+                      active={isSelected('feature', item.name) && selection?.index === item.globalIndex}
+                      onClick={() => select({ kind: 'feature', id: item.name, index: item.globalIndex })}
                     />
                   ))}
                   {expanded && items.length > MAX && (
@@ -175,28 +166,6 @@ export function Sidebar() {
             ))}
           </NavSection>
         )}
-
-        {/* Orphan features — not matched to any input */}
-        {orphanFeatures.length > 0 && (() => {
-          const items = expandFeaturesToItems(orphanFeatures);
-          return (
-            <NavSection label="Features" count={items.length}>
-              {items.slice(0, 50).map(item => (
-                <NavItem
-                  key={item.id}
-                  label={item.label}
-                  icon="ƒ"
-                  monospace
-                  active={isSelected('feature', item.id)}
-                  onClick={() => select({ kind: 'feature', id: item.id, index: item.globalIndex })}
-                />
-              ))}
-              {items.length > 50 && (
-                <div style={styles.moreLabel}>+{items.length - 50} more…</div>
-              )}
-            </NavSection>
-          );
-        })()}
 
         {/* Nodes */}
         {(model.nodes?.length ?? 0) > 0 && (
@@ -313,57 +282,6 @@ export function Sidebar() {
 
 // ── Nav helpers ───────────────────────────────────────────────────────────────
 
-// ── Feature grouping ──────────────────────────────────────────────────────────
-
-interface IndexedFeature { feature: Feature; globalIndex: number }
-
-interface ExpandedFeatureItem {
-  label: string;   // displayed name, e.g. "f2"
-  id: string;      // selection id
-  globalIndex: number;  // index of parent Feature object
-}
-
-function expandFeaturesToItems(entries: IndexedFeature[]): ExpandedFeatureItem[] {
-  const items: ExpandedFeatureItem[] = [];
-  for (const { feature: f, globalIndex } of entries) {
-    if (f.range) {
-      const { prefix, start = 0, end } = f.range;
-      for (let i = start; i < end; i++) {
-        const name = `${prefix}${i}`;
-        items.push({ label: name, id: name, globalIndex });
-      }
-    } else {
-      const fid = f.name ?? String(globalIndex);
-      items.push({ label: fid, id: fid, globalIndex });
-    }
-  }
-  return items;
-}
-
-function groupFeaturesByInput(
-  inputs: InputSpec[],
-  features: ModelFeature[],
-): { byInput: Map<string, IndexedFeature[]>; orphans: IndexedFeature[] } {
-  const inputNames = new Set(inputs.map(inp => inp.name));
-  const byInput = new Map<string, IndexedFeature[]>();
-  const orphans: IndexedFeature[] = [];
-
-  features.forEach(({ feature: f, source }, globalIndex) => {
-    const matched: string | null = inputNames.has(source) ? source : null;
-    const entry: IndexedFeature = { feature: f, globalIndex };
-    if (matched) {
-      const arr = byInput.get(matched) ?? [];
-      arr.push(entry);
-      byInput.set(matched, arr);
-    } else {
-      orphans.push(entry);
-    }
-  });
-  return { byInput, orphans };
-}
-
-// ── Nav helpers ───────────────────────────────────────────────────────────────
-
 function FeatureNavItem({
   label, active, onClick,
 }: { label: string; active: boolean; onClick: () => void }) {
@@ -450,12 +368,15 @@ function nodeBodyType(node: import('@openmle/omle').Node): string | undefined {
   if (node.neural_network) return 'NN';
   if (node.naive_bayes) return 'NB';
   if (node.clustering) return 'Cluster';
+  if (node.anomaly_detection) return 'AnomalyDetection';
   if (node.svm) return 'SVM';
   if (node.composite) return 'Composite';
   return node.op ?? undefined;
 }
 
 function nodeIcon(node: import('@openmle/omle').Node): React.ReactNode {
+  if (node.anomaly_detection) return '🔍';
+  if (isAssociationRules(node)) return '🛒';
   if (node.tree_ensemble) return <TreeEnsembleIconHtml size={13} />;
   if (node.tree) return '🌳';
   if (node.linear) return 'Σ';
@@ -592,12 +513,6 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '1px 5px',
     borderRadius: 8,
     flexShrink: 0,
-  },
-  moreLabel: {
-    padding: '2px 20px',
-    fontSize: FONT.small,
-    color: 'var(--t-text4)',
-    fontStyle: 'italic',
   },
   featureItem: {
     display: 'flex',

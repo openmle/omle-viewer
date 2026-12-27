@@ -1,3 +1,4 @@
+import { formatNumber as fmt } from '../../shared/formatNumber.ts';
 import React from 'react';
 import type { ClusteringExplain } from '@openmle/omle';
 
@@ -14,12 +15,6 @@ const C = {
   rowAlt:   'var(--t-hover)',
 } as const;
 
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return '+∞';
-  if (v === 0) return '0';
-  return v.toPrecision(4).replace(/\.?0+$/, '');
-}
 
 export function ClusteringView({ explain }: { explain: ClusteringExplain }) {
   const { variant, distanceMeasure, distances, selectedCentroid } = explain;

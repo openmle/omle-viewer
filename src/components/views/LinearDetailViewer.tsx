@@ -1,36 +1,34 @@
-// Linear model detail viewer.
+import { CoefficientChart } from './charts/RankCharts.tsx';
+import { ModelHeader } from './ModelHeader.tsx';
+import { formatNumber as fmt } from '../shared/formatNumber.ts';
+// Shared detail viewer for linear models and linear SVMs.
 // Shows the coefficient matrix and intercept from the resolved tensors,
 // with feature names from the model schema.
 
 import React, { useMemo } from 'react';
 import type { Linear } from '@openmle/omle';
+import { useModelStep } from './useModelStep.ts';
 import { useApp } from '../../App.tsx';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
 
 interface Props {
-  nodeName: string;
+  kind?: 'linear' | 'svm';
   linear: Linear;
   featureNames?: string[];
   featureTooltips?: string[];
   inputLabel?: string | null;
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (v === 0) return '0';
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.001 && v !== 0)) return v.toExponential(3);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
+// Allow wrapping after separators without adding characters to copied names.
+function featureLabel(name: string) {
+  return name.split(/(_+)/).map((part, i) =>
+    i % 2 ? <React.Fragment key={i}>{part}<wbr /></React.Fragment> : part,
+  );
 }
 
-
-// ── Component ─────────────────────────────────────────────────────────────────
-
-export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames = [], featureTooltips, inputLabel }: Props) {
+export function LinearDetailViewer({ kind = 'linear', linear, featureNames = [], featureTooltips, inputLabel }: Props) {
   const { state } = useApp();
-  const { model, inferenceSteps, inferenceStepIdx } = state;
+  const { model } = state;
 
   // Resolve tensor values (handles both inline tensor and tensor_ref)
   const coefData  = tvFloats(linear.coefficients, model);
@@ -43,34 +41,29 @@ export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames =
   const multiclass = nClasses > 1;
 
   // Execution explain (if available)
-  const activeStep = inferenceSteps && inferenceStepIdx >= 0 ? inferenceSteps[inferenceStepIdx] : null;
+  const activeStep = useModelStep();
   const explain = activeStep?.explain?.type === 'linear' ? activeStep.explain : null;
 
   // Max abs coefficient for bar scaling
   const maxAbs = useMemo(() => {
     if (!coefData) return 1;
-    return Math.max(...coefData.map(Math.abs), 1e-9);
+    return coefData.reduce((max, value) => Math.max(max, Math.abs(value)), 1e-9);
   }, [coefData]);
 
-  const props: [string, string][] = [
-    ['Task',           linear.task_type     ?? '—'],
+  const facts: [string, string | number | undefined][] = [
+    ['Task', linear.task_type],
+    ['Variant', kind === 'svm' ? 'Linear' : undefined],
+    ['Strategy', kind === 'svm' && linear.task_type === 'MULTICLASS' ? 'one-vs-rest' : undefined],
     ['Post-transform', linear.post_transform ?? 'IDENTITY'],
-    ['Features',       nFeatures > 0 ? String(nFeatures) : '—'],
-    ['Classes',        nClasses > 1  ? String(nClasses)  : '—'],
-    ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
+    ['Features', nFeatures || undefined],
+    ['Classes', linear.task_type === 'BINARY' ? 2 : multiclass ? nClasses : undefined],
+    ['Input', inputLabel ?? undefined],
   ];
 
   return (
     <div style={s.root}>
-      {/* Properties */}
-      <div style={s.propsRow}>
-        {props.map(([k, v]) => (
-          <div key={k} style={s.propCell}>
-            <span style={s.propLabel}>{k}</span>
-            <span style={s.propValue}>{v}</span>
-          </div>
-        ))}
-      </div>
+      <ModelHeader kind={kind} facts={facts}
+        chart={coefData && nFeatures > 0 && <CoefficientChart data={coefData} width={nFeatures} names={featureNames} />} />
 
       {/* Execution explain summary */}
       {explain && (
@@ -105,7 +98,6 @@ export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames =
                   : [coefData[fi] ?? 0];
                 const name = featureNames[fi] ?? `f${fi}`;
                 const tip  = featureTooltips?.[fi] ?? name;
-                const absVal = Math.max(...coeffs.map(Math.abs));
 
                 // highlight row from explain contributions
                 const contrib = explain?.contributions?.find((c: { name: string }) => c.name === name);
@@ -113,7 +105,7 @@ export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames =
                 return (
                   <tr key={fi} style={{ background: fi % 2 === 1 ? 'var(--t-hover)' : 'transparent' }}>
                     <td style={{ ...s.td, ...s.colFeature, color: contrib ? 'var(--t-text)' : 'var(--t-text2)' }} title={tip}>
-                      {name}
+                      {featureLabel(name)}
                     </td>
                     {coeffs.map((c, ci) => (
                       <td key={ci} style={{ ...s.td, ...s.colCoef, color: c >= 0 ? 'var(--t-edge-in)' : 'var(--t-err)' }}>
@@ -125,7 +117,7 @@ export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames =
                         <div style={s.barTrack}>
                           <div style={{
                             ...s.barFill,
-                            width: `${Math.min(1, absVal / maxAbs) * 100}%`,
+                            width: `${Math.min(1, Math.abs(coeffs[0]) / maxAbs) * 100}%`,
                             background: (coeffs[0] ?? 0) >= 0 ? 'var(--t-edge-in)' : 'var(--t-err)',
                           }} />
                         </div>
@@ -173,15 +165,6 @@ export function LinearDetailViewer({ nodeName: _nodeName, linear, featureNames =
 const s: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-canvas)' },
 
-  propsRow: {
-    display: 'flex', gap: 0, borderBottom: '1px solid var(--t-border)', flexShrink: 0,
-  },
-  propCell: {
-    display: 'flex', flexDirection: 'column', padding: '8px 16px',
-    borderRight: '1px solid var(--t-border)',
-  },
-  propLabel: { fontSize: 9, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 2 },
-  propValue: { fontSize: 12, color: 'var(--t-text)', fontFamily: 'monospace' },
 
   explainBar: {
     display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px',
@@ -203,8 +186,8 @@ const s: Record<string, React.CSSProperties> = {
     textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
   },
   td: { padding: '3px 8px', borderBottom: '1px solid var(--t-line)' },
-  colFeature: { width: 120, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 },
-  colCoef:    { textAlign: 'right' as const, fontFamily: 'monospace', minWidth: 72 },
+  colFeature: { minWidth: 100, fontFamily: 'monospace', overflowWrap: 'anywhere' },
+  colCoef:    { width: '1%', minWidth: 72, whiteSpace: 'nowrap', textAlign: 'right', fontFamily: 'monospace' },
   colBar:     { width: 80, paddingLeft: 8, paddingRight: 12 },
   barTrack:   { height: 6, background: 'var(--t-surface)', borderRadius: 2, overflow: 'hidden' },
   barFill:    { height: '100%', borderRadius: 2, transition: 'width 0.15s' },

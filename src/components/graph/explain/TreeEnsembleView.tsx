@@ -1,5 +1,7 @@
+import { splitCondition } from '../../shared/treeSplit.ts';
+import { formatNumber as fmt } from '../../shared/formatNumber.ts';
 import React, { useState } from 'react';
-import type { TreeEnsembleExplain, TreeExplainItem } from '@openmle/omle';
+import type { Node, Tree, TreeEnsembleExplain, TreeExplainItem } from '@openmle/omle';
 
 const C = {
   panel:    'var(--t-surface)',
@@ -16,28 +18,6 @@ const C = {
   expand:   'var(--t-muted)',
 } as const;
 
-function fmt(v: number): string {
-  if (isNaN(v)) return 'NaN';
-  if (!isFinite(v)) return v > 0 ? '+∞' : '−∞';
-  if (Number.isInteger(v)) return String(v);
-  if (Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0)) return v.toExponential(2);
-  return v.toPrecision(4).replace(/\.?0+$/, '');
-}
-
-function opSymbol(op: string): string {
-  switch (op) {
-    case 'LESS_THAN':        return '<';
-    case 'LESS_OR_EQUAL':    return '≤';
-    case 'GREATER_THAN':     return '>';
-    case 'GREATER_OR_EQUAL': return '≥';
-    case 'EQUAL':            return '=';
-    case 'NOT_EQUAL':        return '≠';
-    case 'IS_MISSING':       return '∅';
-    case 'IN_SET':           return '∈';
-    case 'NOT_IN_SET':       return '∉';
-    default: return op;
-  }
-}
 
 function ScoreChips({ scores }: { scores: number[] }) {
   return (
@@ -51,7 +31,7 @@ function ScoreChips({ scores }: { scores: number[] }) {
   );
 }
 
-function TreeItem({ item, defaultOpen }: { item: TreeExplainItem; defaultOpen: boolean }) {
+function TreeItem({ item, tree, defaultOpen }: { tree?: Tree; item: TreeExplainItem; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
 
   const leafStr = item.leafValue.map(fmt).join(', ');
@@ -89,11 +69,8 @@ function TreeItem({ item, defaultOpen }: { item: TreeExplainItem; defaultOpen: b
               <span style={{ fontSize: 10, color: C.text, fontFamily: 'monospace', minWidth: 80, maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={step.featureName}>
                 {step.featureName}
               </span>
-              <span style={{ fontSize: 10, color: C.label, fontFamily: 'monospace', minWidth: 14, textAlign: 'center' }}>
-                {opSymbol(step.op)}
-              </span>
-              <span style={{ fontSize: 10, color: C.dim, fontFamily: 'monospace', minWidth: 50 }}>
-                {fmt(step.threshold)}
+              <span style={{ fontSize: 10, color: C.dim, minWidth: 50, overflowWrap: 'anywhere' }}>
+                {splitCondition(tree, step.nodeIndex, step.threshold, step.op)}
               </span>
               <span style={{ fontSize: 9, color: 'var(--t-faint)', fontFamily: 'monospace' }}>
                 ({fmt(step.value)})
@@ -115,7 +92,7 @@ function TreeItem({ item, defaultOpen }: { item: TreeExplainItem; defaultOpen: b
   );
 }
 
-export function TreeEnsembleView({ explain }: { explain: TreeEnsembleExplain }) {
+export function TreeEnsembleView({ explain, node }: { node: Node; explain: TreeEnsembleExplain }) {
   const [showAll, setShowAll] = useState(false);
   const MAX_TREES = 8;
   const trees = explain.trees;
@@ -151,7 +128,7 @@ export function TreeEnsembleView({ explain }: { explain: TreeEnsembleExplain }) 
       {/* Tree list */}
       <div>
         {visible.map((item, i) => (
-          <TreeItem key={i} item={item} defaultOpen={trees.length === 1} />
+          <TreeItem key={i} item={item} tree={node.tree_ensemble?.trees?.[item.treeIndex] ?? node.tree} defaultOpen={trees.length === 1} />
         ))}
         {trees.length > MAX_TREES && (
           <div

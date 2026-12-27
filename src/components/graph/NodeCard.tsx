@@ -163,6 +163,13 @@ function TerminalCard({ node, selected, borderColor, strokeWidth, direction }: C
         >{truncate(lbl, Math.floor((w - 20) / CHAR_W.type))}</text>
       ))}
 
+      {isInput && !!node.hiddenFeatureCount && (
+        <text x={x + 10} y={y + totalH - FEATURE_ROW_H + 12}
+          fill={labelColor} fontSize={FONT.caption} fontWeight="600">
+          +{node.hiddenFeatureCount} more
+        </text>
+      )}
+
       {/* Port circle — LR: left/right edges; TB: top/bottom edges */}
       {direction === 'TB' ? (
         <circle
