@@ -226,6 +226,10 @@
   filter: drop-shadow(0 0 4px var(--t-node-glow));
 }
 
+.node-viewer { cursor: pointer; color: var(--t-accent2); }
+.node-viewer rect { fill: var(--t-accent-bg); stroke: currentColor; stroke-opacity: .55; }
+.node-viewer:hover rect, .node-viewer:focus-visible rect { stroke-opacity: 1; stroke-width: 2; }
+
 @media (prefers-reduced-motion: no-preference) {
   [data-node] { transition: opacity 120ms; }
   .node-header { transition: fill 120ms; }
@@ -386,3 +390,13 @@ a {
   height: 100vh;
   height: 100dvh;
 }
+
+.viewer-notice {
+  position: fixed; top: 42px; left: 50%; transform: translateX(-50%); z-index: 100;
+  display: flex; align-items: center; gap: 12px; max-width: min(520px, 94vw); width: max-content;
+  background: var(--t-bg); color: var(--t-text); border: 1px solid var(--t-frame);
+  border-left: 4px solid var(--t-warn); border-radius: 8px; padding: 8px 12px;
+  box-shadow: 0 6px 18px var(--t-node-shadow); font: 13px/1.5 system-ui;
+}
+.viewer-notice span { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; }
+.capture-note { color: var(--t-warn); font-size: 12px; margin: 4px 0; }

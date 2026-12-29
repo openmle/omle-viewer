@@ -1,6 +1,7 @@
 // SVG node card renderer for the graph canvas.
 
 import React from 'react';
+import { formatDuration } from '../shared/formatDuration.ts';
 import { FONT } from '../typography.ts';
 import type { GNode } from './layout.ts';
 import { CHAR_W, DIM, typeLabel } from './layout.ts';
@@ -10,6 +11,9 @@ const FEATURE_ROW_H = DIM.TERMINAL_FEATURE_H;
 
 interface NodeCardProps {
   node: GNode;
+  detail: 'overview' | 'summary' | 'full';
+  breakpoint: boolean;
+  timing?: { heat: string; time: number; share: number };
   selected: boolean;
   dimmed: boolean;
   hovered: boolean;
@@ -18,7 +22,7 @@ interface NodeCardProps {
   onHover: (id: string) => void;
   onLeave: () => void;
   onClick: () => void;
-  onEnterComposite?: () => void;
+  viewer?: { label: string; open: () => void };
   onToggleCollapse: () => void;
 }
 
@@ -50,8 +54,8 @@ const COLOR = {
 } as const;
 
 export function NodeCard({
-  node, selected, dimmed, inferenceState, direction = 'LR',
-  hovered, onHover, onLeave, onClick, onEnterComposite, onToggleCollapse,
+  node, detail, breakpoint, timing, selected, dimmed, inferenceState, direction = 'LR',
+  hovered, onHover, onLeave, onClick, onToggleCollapse, viewer,
 }: NodeCardProps) {
   const borderColor = inferenceState === 'active' ? 'var(--t-accent2)'
     : inferenceState === 'done' ? 'var(--t-edge-out)'
@@ -65,6 +69,8 @@ export function NodeCard({
   return (
     <g
       data-node={node.id}
+      data-heat={timing?.heat}
+      data-detail={selected || hovered ? 'full' : detail}
       data-hovered={hovered || undefined}
       className={selected ? 'node-selected' : dimmed ? 'node-dimmed' : undefined}
       style={{ cursor: 'pointer' }}
@@ -73,16 +79,41 @@ export function NodeCard({
       onMouseLeave={onLeave}
       onClick={onClick}
     >
-      {node.kind === 'input' || node.kind === 'output' ? (
-        <TerminalCard {...card} />
-      ) : (
-        <ModelNodeCard
-          {...card}
-          inferenceState={inferenceState}
-          onEnterComposite={onEnterComposite}
-          onToggleCollapse={onToggleCollapse}
-        />
+      {(timing || node.modelNode?.composite) && <title>
+        {node.label}
+        {timing && ` · ${formatDuration(timing.time)} · ${(100 * timing.share).toFixed(1)}% of node time`}
+        {node.modelNode?.composite && ' · Double-click to open the composite graph'}
+      </title>}
+      {detail !== 'full' && !hovered && !selected
+        ? <CompactCard {...card} overview={detail === 'overview'} inferenceState={inferenceState} />
+        : node.kind === 'node'
+          ? <ModelNodeCard {...card} inferenceState={inferenceState} onToggleCollapse={onToggleCollapse} />
+          : <TerminalCard {...card} />}
+      {timing && <rect x={node.x - 3} y={node.y - 3} width={node.w + 6} height={node.h + 6}
+        rx={11} fill="none" stroke="var(--heat)" strokeWidth={5} pointerEvents="none" />}
+      {viewer && (
+        <g className="node-viewer" transform={`translate(${node.x + node.w - 66} ${node.y + 24})`}
+          role="button" tabIndex={0} aria-label={'Open viewer for ' + viewer.label}
+          onPointerDown={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); viewer.open(); }}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) viewer.open();
+          }}>
+          <title>Open viewer for {viewer.label}</title>
+          <rect width={48} height={20} rx={5} />
+          <path d="M4 10Q10 1 16 10Q10 19 4 10Z" stroke="currentColor" strokeWidth={1.4} fill="none" />
+          <circle cx={10} cy={10} r={2.1} fill="currentColor" />
+          <text x={20} y={14} fontSize={FONT.caption} fontWeight={600} fill="currentColor">View</text>
+        </g>
       )}
+      {breakpoint && <circle className="node-breakpoint" cx={node.x + 4} cy={node.y + 3}
+        r={9} fill="var(--t-err)" stroke="var(--t-bg)" strokeWidth={2}>
+        <title>Playback breakpoint</title>
+      </circle>}
     </g>
   );
 }
@@ -93,6 +124,31 @@ interface CardProps {
   direction: 'LR' | 'TB';
   borderColor: string;
   strokeWidth: number | string;
+}
+
+// Retain the layout and edge anchors across zoom levels. Hover or
+// selection reveals the full card without shifting its neighbors.
+function CompactCard({ node, overview, inferenceState, borderColor }: CardProps & {
+  overview: boolean; inferenceState: NodeCardProps['inferenceState'];
+}) {
+  const { x, y, w, h, kind, label, icon, bodyType } = node;
+  const terminal = kind !== 'node';
+  const bg = kind === 'input' ? COLOR.headerInput : kind === 'output' ? COLOR.headerOutput : COLOR.headerNode;
+  const color = kind === 'input' ? COLOR.labelInput : kind === 'output' ? COLOR.labelOutput : COLOR.labelNode;
+  const type = bodyType ?? node.modelNode?.op ?? '';
+  const size = overview ? 23 : 17;
+  const title = overview && !terminal ? icon + ' ' + type : label;
+  const subtitle = !overview && !terminal ? type : '';
+  return <>
+    <title>{label}{type && ' · ' + type}</title>
+    <rect className="node-border" x={x} y={y} width={w} height={h} rx={10} fill={bg}
+      stroke={borderColor} strokeWidth={inferenceState ? 4 : 2} />
+    <text x={x + w / 2} y={y + (subtitle ? 19 : h / 2 + size / 3)} textAnchor="middle"
+      fontSize={size} fontWeight="600" fill={color}>{truncate(title, Math.floor((w - 20) / (size * .62)))}</text>
+    {subtitle && <text x={x + 13} y={y + 39}
+      fontSize={15} fill="var(--t-text3)">{truncate(subtitle, 16)}</text>}
+    {(node.hasErrors || node.hasWarnings) && <WarnBadge x={x + w - 8} y={y + 6} isError={node.hasErrors} />}
+  </>;
 }
 
 // ── Terminal card (input/output) ──────────────────────────────────────────────
@@ -195,8 +251,8 @@ function TerminalCard({ node, selected, borderColor, strokeWidth, direction }: C
 
 function ModelNodeCard({
   node, selected, borderColor, strokeWidth, inferenceState, direction,
-  onEnterComposite, onToggleCollapse,
-}: CardProps & Pick<NodeCardProps, 'inferenceState' | 'onEnterComposite' | 'onToggleCollapse'>) {
+  onToggleCollapse,
+}: CardProps & Pick<NodeCardProps, 'inferenceState' | 'onToggleCollapse'>) {
   const { x, y, w, h, label, bodyType, icon, outPorts, isComposite, collapsed, hasErrors, hasWarnings } = node;
 
   return (
@@ -259,10 +315,9 @@ function ModelNodeCard({
       {bodyType && (
         <BodyBadge x={x + 26} y={y + 37} text={bodyType} />
       )}
-
-      {/* Warnings/errors badge — shift left when composite icon occupies top-right */}
-      {hasErrors && <WarnBadge x={x + w - (isComposite ? 24 : 10)} y={y + 8} isError />}
-      {!hasErrors && hasWarnings && <WarnBadge x={x + w - (isComposite ? 24 : 10)} y={y + 8} isError={false} />}
+      {/* Warnings/errors badge */}
+      {hasErrors && <WarnBadge x={x + w - 10} y={y + 8} isError />}
+      {!hasErrors && hasWarnings && <WarnBadge x={x + w - 10} y={y + 8} isError={false} />}
 
       {/* Output ports */}
       {!collapsed && direction === 'LR' && outPorts.map((port, i) => {
@@ -320,6 +375,7 @@ function ModelNodeCard({
         style={{ cursor: 'pointer' }}
         onPointerDown={e => e.stopPropagation()}
         onClick={e => { e.stopPropagation(); onToggleCollapse(); }}
+        onDoubleClick={e => e.stopPropagation()}
       >
         <circle cx={x + w - 8} cy={y + DIM.NODE_HEADER_H - 8} r={6}
           fill={COLOR.badge} stroke={COLOR.badgeBorder} strokeWidth={0.5} />
@@ -327,20 +383,6 @@ function ModelNodeCard({
           textAnchor="middle" fill="var(--t-text4)" fontSize={8}
         >{collapsed ? '▶' : '▼'}</text>
       </g>
-
-      {/* Enter composite button — top right of header */}
-      {isComposite && (
-        <g
-          style={{ cursor: 'pointer' }}
-          onPointerDown={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); onEnterComposite?.(); }}
-        >
-          <circle cx={x + w - 10} cy={y + 8} r={6}
-            fill={COLOR.badge} stroke={COLOR.badgeBorder} strokeWidth={0.5} />
-          <text x={x + w - 10} y={y + 12}
-            textAnchor="middle" fill="var(--t-accent)" fontSize={8}>⊕</text>
-        </g>
-      )}
     </>
   );
 }

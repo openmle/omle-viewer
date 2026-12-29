@@ -2,6 +2,7 @@ import { FONT } from './typography.ts';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../App.tsx';
 import type { Selection } from '../state.ts';
+import { captureLimits } from '../debugTrace.ts';
 import { generateSampleInput } from '../sampleGenerator.ts';
 import { LiveInference, type Draft } from './LiveInference.tsx';
 import { sampleJson } from '../inferenceForm.ts';
@@ -107,6 +108,13 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
               </>}
               onReset={() => dispatch({ type: 'REPLACE_DEBUG_INPUT',
                 json: verificationDebug?.json ?? buildSampleJson(sampleIdx), verificationIndex: verificationDebug?.index })}>
+              {model && captureLimits.length > 1 && <label className="capture-limit" title="Maximum values captured per tensor. Change and rerun to capture more.">
+                Capture
+                <select aria-label="Values per tensor" value={state.captureLimit}
+                  onChange={e => dispatch({ type: 'SET_CAPTURE_LIMIT', limit: Number(e.target.value) })}>
+                  {captureLimits.map(limit => <option key={limit}>{limit}</option>)}
+                </select>
+              </label>}
               {model && (
                 <button title="Generate random sample input from model schema" aria-label="Generate"
                   onClick={() => replaceDebugInput(generateSampleInput(model))}>
@@ -135,11 +143,11 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
               </div>
               <div style={styles.debugCol}>
                 <div style={styles.debugLabel}>
-                  Output JSON
+                  {state.inferenceError ? 'Run failed' : 'Output JSON'}
                   <CopyButton label="Copy Debug output" disabled={!inferenceOutputJson} getText={() => inferenceOutputJson ?? ''} />
                 </div>
-                <pre style={styles.outputArea}>
-                  {inferenceOutputJson ?? (model ? 'Press ▶ Run to execute' : 'No model loaded')}
+                <pre style={{ ...styles.outputArea, ...(state.inferenceError ? { color: 'var(--t-err)' } : {}) }}>
+                  {state.inferenceError ?? inferenceOutputJson ?? (model ? 'Press ▶ Run to execute' : 'No model loaded')}
                 </pre>
               </div>
             </div>
@@ -176,7 +184,7 @@ function logLevelStyle(level: string): React.CSSProperties {
 const styles: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--t-bg)', overflow: 'hidden' },
   tabBar: {
-    display: 'flex', alignItems: 'center', gap: 2,
+    display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap',
     padding: '4px 8px 0', overflowX: 'auto',
     borderBottom: '1px solid var(--t-border)',
     flexShrink: 0,

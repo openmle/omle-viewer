@@ -1,0 +1,31 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { defaultLayout, loadLayout, saveLayout } from './layoutPreference.ts';
+
+afterEach(() => vi.unstubAllGlobals());
+
+test('older layouts retain sizes and show panels unless explicitly hidden', () => {
+  const getItem = vi.fn()
+    .mockReturnValueOnce('{"sidebarWidth":320,"bottomTab":"debug"}')
+    .mockReturnValueOnce('{"panels":{"sidebar":"false","inspector":false}}');
+  vi.stubGlobal('window', { localStorage: { getItem } });
+  expect(loadLayout()).toEqual({ ...defaultLayout, sidebarWidth: 320, bottomTab: 'debug' });
+  expect(loadLayout().panels).toEqual({ sidebar: true, bottom: true, inspector: false });
+});
+
+test('panel visibility round trips with the last visible sizes', () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('window', {
+    localStorage: { getItem: store.get.bind(store), setItem: store.set.bind(store) },
+  });
+  const layout = { ...defaultLayout, panels: { sidebar: false, bottom: false, inspector: true }, bottomHeight: 295 };
+  saveLayout(layout);
+  expect(loadLayout()).toEqual(layout);
+});
+
+test('blocked storage leaves panels usable', () => {
+  vi.stubGlobal('window', {
+    get localStorage() { throw new Error('Storage access denied'); },
+  });
+  expect(loadLayout()).toEqual(defaultLayout);
+  expect(() => saveLayout(defaultLayout)).not.toThrow();
+});

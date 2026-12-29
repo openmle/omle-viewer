@@ -193,6 +193,7 @@ function buildModelGraph(
   validation: ValidationResult | null,
   collapsed: Set<string>,
   direction: 'LR' | 'TB' = 'LR',
+  terminalLabels?: ReadonlyMap<string, string>,
 ): GraphData {
   const nodes = new Map<string, GNode>();
   const edges: GEdge[] = [];
@@ -300,6 +301,7 @@ function buildModelGraph(
   const widths = { input: 128, output: 128 };
   for (const node of nodes.values()) {
     if (node.kind === 'node') continue;
+    node.label = terminalLabels?.get(node.id) ?? node.label;
     const type = typeLabel(node.terminalType);
     const featureLength = node.featureLabels?.reduce((max, label) => Math.max(max, label.length), 0) ?? 0;
     widths[node.kind] = Math.max(widths[node.kind], node.label.length * CHAR_W.name + 24,
@@ -337,33 +339,51 @@ function buildCompositeGraph(
   path: string[],
   direction: 'LR' | 'TB' = 'LR',
 ): GraphData {
-  const compositeNode = findNodeAtPath(model.nodes ?? [], path.slice(0, -1), path[path.length - 1]);
-  if (!compositeNode?.composite) {
+  const scope = compositeScope(model, path);
+  if (!scope) {
     return { nodes: new Map(), edges: [], bbox: { w: 200, h: 100 }, scopeSteps: [] };
   }
 
-  const { inputs, outputs } = compositePorts(compositeNode);
+  // Local names drive edges and lineage. Display the enclosing node's ports.
+  const { inputs, outputs, nodes } = scope;
+  const labels = new Map<string, string>();
+  for (const port of inputs) labels.set(`input:${port.internal}`, port.external);
+  for (const port of outputs) labels.set(`output:${port.internal}`, port.external);
   const syntheticModel: OMLEModel = {
-    inputs: inputs.map(name => ({ name })),
+    inputs: inputs.map(({ internal, type }) => ({ name: internal, type })),
     outputs: outputs.map(({ internal, type, role }) => ({ name: internal, type, role })),
-    nodes: compositeNode.composite.nodes ?? [],
+    nodes,
     tensor_entries: model.tensor_entries,
   };
+  return buildModelGraph(syntheticModel, validation, collapsed, direction, labels);
+}
 
-  const graphData = buildModelGraph(syntheticModel, validation, collapsed, direction);
-  for (const { internal, external } of outputs) {
-    const node = graphData.nodes.get(`output:${internal}`);
-    if (node) node.label = external;
+// At each boundary only declared inputs are inherited, under their local aliases.
+export function compositeScope(model: OMLEModel, path: string[]) {
+  let nodes = model.nodes ?? [];
+  let types = new Map(model.inputs?.map(input => [input.name, input.type]));
+  for (const [index, name] of path.entries()) {
+    const parent = nodes.find(node => node.name === name);
+    if (!parent?.composite) return;
+    for (const node of nodes) {
+      if (node === parent) break;
+      for (const output of node.outputs ?? []) types.set(output.name, output.type);
+    }
+    const ports = compositePorts(parent, types);
+    nodes = parent.composite.nodes ?? [];
+    if (index === path.length - 1) return { ...ports, nodes };
+    types = new Map(ports.inputs.map(input => [input.internal, input.type]));
   }
-  return graphData;
 }
 
 // The graph and model search must agree on terminal IDs inside composites.
-export function compositePorts(node: Node) {
+export function compositePorts(node: Node, types?: ReadonlyMap<string, TensorType | undefined>) {
   const inputNames = new Map(node.composite?.input_aliases?.map(a => [a.from_name, a.to_name]));
   const outputNames = new Map(node.composite?.output_aliases?.map(a => [a.to_name, a.from_name]));
   return {
-    inputs: expandInputs(node.inputs ?? []).map(name => inputNames.get(name) ?? name),
+    inputs: expandInputs(node.inputs ?? []).map(name => ({
+      internal: inputNames.get(name) ?? name, external: name, type: types?.get(name),
+    })),
     outputs: (node.outputs ?? []).map(({ name, type, role }) => ({
       internal: outputNames.get(name) ?? name, external: name, type, role,
     })),
@@ -597,4 +617,22 @@ function computeBbox(nodes: Map<string, GNode>): { w: number; h: number } {
     maxY = Math.max(maxY, n.y + n.h);
   }
   return { w: maxX + DIM.PADDING, h: maxY + DIM.PADDING };
+}
+
+export type FocusMode = 'upstream' | 'downstream' | 'connected';
+export interface GraphFocus { id: string; mode: FocusMode }
+
+// Lay out a copy so Reset focus can recover the original graph and positions.
+export function focusGraph(graph: GraphData, { id, mode }: GraphFocus, direction: 'LR' | 'TB'): GraphData {
+  if (!graph.nodes.has(id)) return graph;
+  const { upstream, downstream } = computeLineage(id, graph.edges);
+  const nodes = new Map<string, GNode>();
+  for (const [key, node] of graph.nodes) {
+    if (key === id || (mode !== 'downstream' && upstream.has(key)) || (mode !== 'upstream' && downstream.has(key))) {
+      nodes.set(key, { ...node });
+    }
+  }
+  const edges = graph.edges.filter(e => nodes.has(e.fromId) && nodes.has(e.toId));
+  applyLayout(nodes, edges, direction);
+  return { nodes, edges, bbox: computeBbox(nodes), scopeSteps: graph.scopeSteps };
 }

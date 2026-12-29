@@ -1,6 +1,9 @@
 export type BottomTab = 'logs' | 'inference' | 'debug';
 
+export type Panel = 'sidebar' | 'bottom' | 'inspector';
+
 export interface LayoutPreference {
+  panels: Record<Panel, boolean>;
   sidebarWidth: number;
   inspectorWidth: number;
   bottomHeight: number;
@@ -9,6 +12,7 @@ export interface LayoutPreference {
 
 const key = 'omle-viewer.layout';
 export const defaultLayout: LayoutPreference = {
+  panels: { sidebar: true, bottom: true, inspector: true },
   sidebarWidth: 240, inspectorWidth: 320, bottomHeight: 180, bottomTab: 'logs',
 };
 
@@ -28,6 +32,12 @@ export function loadLayout(): LayoutPreference {
   try {
     const saved = JSON.parse(window.localStorage.getItem(key) ?? '{}');
     return {
+      // Layouts saved before the visibility controls have all panels open.
+      panels: {
+        sidebar: saved.panels?.sidebar !== false,
+        bottom: saved.panels?.bottom !== false,
+        inspector: saved.panels?.inspector !== false,
+      },
       sidebarWidth: panelSize('sidebarWidth', saved.sidebarWidth),
       inspectorWidth: panelSize('inspectorWidth', saved.inspectorWidth),
       bottomHeight: panelSize('bottomHeight', saved.bottomHeight),
@@ -38,9 +48,9 @@ export function loadLayout(): LayoutPreference {
   }
 }
 
-export function saveLayout({ sidebarWidth, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
+export function saveLayout({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
   try {
-    window.localStorage.setItem(key, JSON.stringify({ sidebarWidth, inspectorWidth, bottomHeight, bottomTab }));
+    window.localStorage.setItem(key, JSON.stringify({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab }));
   } catch {
     // Embedded viewers can still resize and change tabs without storage access.
   }

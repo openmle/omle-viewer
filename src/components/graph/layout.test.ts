@@ -3,6 +3,7 @@
 import { describe, test, expect } from 'vitest';
 import {
   computeLineage,
+  focusGraph,
   getBodyType,
   getIcon,
   typeLabel,
@@ -10,6 +11,7 @@ import {
   getInputPortPos,
   buildGraphData,
   graphView,
+  CHAR_W,
   DIM,
 } from './layout.js';
 import type { GEdge, GNode } from './layout.js';
@@ -224,6 +226,41 @@ describe('getInputPortPos', () => {
 // ── buildGraphData ────────────────────────────────────────────────────────────
 
 describe('buildGraphData', () => {
+  test('composite inputs display the cast output but connect to the scaler by local alias', () => {
+    const external = 'hours-per-week_f64';
+    const internal = 'hours-per-week';
+    const type = { dtype: 'FLOAT64' as const, shape: [-1] };
+    const nodes: Node[] = [
+      { name: 'cast', op: 'Cast', outputs: [{ name: external, type }] },
+      { name: 'prep', inputs: [{ name: { value: external } }], composite: {
+        input_aliases: [{ from_name: external, to_name: internal }],
+        nodes: [{ name: 'scaler', inputs: [{ name: { value: internal } }] }],
+      } },
+    ];
+    const graph = buildGraphData({
+      nodes, inputs: [{ name: internal, type: { dtype: 'FLOAT32', shape: [-1] } }],
+    }, null, new Set(), ['prep']);
+    const input = graph.nodes.get('input:' + internal)!;
+    expect(input.label).toBe(external);
+    expect(input.w).toBeGreaterThanOrEqual(external.length * CHAR_W.name + 24);
+    expect(input.terminalType).toEqual(type);
+    expect(graph.edges).toMatchObject([{ fromId: input.id, toId: 'node:scaler', valueName: internal, type }]);
+  });
+
+  test('nested composites inherit types through each enclosing alias', () => {
+    const type = { dtype: 'FLOAT64' as const, shape: [-1, 3] };
+    const graph = buildGraphData({
+      inputs: [{ name: 'X', type }],
+      nodes: [{ name: 'outer', inputs: [{ name: { value: 'X' } }], composite: {
+        input_aliases: [{ from_name: 'X', to_name: 'local' }],
+        nodes: [{ name: 'inner', inputs: [{ name: { value: 'local' } }], composite: {
+          input_aliases: [{ from_name: 'local', to_name: 'x' }],
+        } }],
+      } }],
+    }, null, new Set(), ['outer', 'inner']);
+    expect(graph.nodes.get('input:x')).toMatchObject({ label: 'local', terminalType: type });
+  });
+
   test('terminals share a width that grows for long names and remains bounded', () => {
     const short = { name: 'x' };
     const long = { name: 'prediction_with_a_very_long_suffix' };
@@ -347,5 +384,35 @@ describe('buildGraphData', () => {
     // Both should have nodes placed; positions differ
     expect(lrInput.x).toBeDefined();
     expect(tbInput.y).toBeDefined();
+  });
+});
+
+describe('graph focus', () => {
+  const graph = buildGraphData({
+    inputs: [{ name: 'a' }, { name: 'b' }],
+    nodes: [
+      { name: 'scale', inputs: [{ name: { value: 'a' } }], outputs: [{ name: 'x' }] },
+      { name: 'other', inputs: [{ name: { value: 'b' } }], outputs: [{ name: 'y' }] },
+      { name: 'combine', inputs: [{ name: { value: 'x' } }, { name: { value: 'y' } }], outputs: [{ name: 'z' }] },
+    ],
+    outputs: [{ name: 'z' }],
+  }, null, new Set(), []);
+
+  test('upstream and downstream each include the selected node and only their own edges', () => {
+    const up = focusGraph(graph, { id: 'node:scale', mode: 'upstream' }, 'LR');
+    const down = focusGraph(graph, { id: 'node:scale', mode: 'downstream' }, 'LR');
+    expect([...up.nodes.keys()]).toEqual(['input:a', 'node:scale']);
+    expect(up.edges.map(e => e.valueName)).toEqual(['a']);
+    expect([...down.nodes.keys()]).toEqual(['node:scale', 'node:combine', 'output:z']);
+    expect(down.edges.map(e => e.valueName)).toEqual(['x', 'z']);
+  });
+
+  test('connected paths omit parallel branches without moving the original cards', () => {
+    const before = [...graph.nodes.values()].map(n => [n.x, n.y]);
+    const focused = focusGraph(graph, { id: 'node:scale', mode: 'connected' }, 'TB');
+    expect(focused.nodes.size).toBe(4);
+    expect(focused.edges.map(e => e.valueName)).toEqual(['a', 'x', 'z']);
+    expect([...graph.nodes.values()].map(n => [n.x, n.y])).toEqual(before);
+    expect(focusGraph(graph, { id: 'unknown', mode: 'connected' }, 'LR')).toBe(graph);
   });
 });

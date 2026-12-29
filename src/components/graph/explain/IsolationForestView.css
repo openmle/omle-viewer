@@ -1,0 +1,50 @@
+.iso-explain, .iso-steps, .iso-summary, .iso-note {
+  font-size: 11px;
+  color: var(--t-text2);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.iso-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.iso-tools:empty { display: none; }
+.iso-explain select {
+  min-width: 0;
+  padding: 4px;
+  background: var(--t-input);
+  border: 1px solid var(--t-frame);
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+}
+.iso-summary { background: var(--t-surface2); }
+.iso-summary summary, .iso-note { padding: 7px 10px; }
+.iso-summary summary { cursor: pointer; }
+.iso-summary b { color: var(--t-accent2); }
+.iso-summary > div { display: grid; padding: 0 10px 8px; gap: 4px; overflow-wrap: anywhere; }
+.iso-summary > div > span:first-child, .iso-hint { color: var(--t-text3); }
+.iso-summary strong { margin-top: 3px; color: var(--t-text); }
+.iso-summary code span { display: inline-block; max-width: 100%; }
+.iso-explain button {
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 7px 10px;
+}
+.iso-item { border-top: 1px solid var(--t-line); }
+.iso-toggle { width: 100%; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.iso-toggle b { color: var(--t-ok); }
+.iso-toggle[aria-expanded=true] { background: var(--t-accent-bg); }
+.iso-toggle:hover, .iso-more:hover, .iso-open:hover { background: var(--t-hover); }
+.iso-toggle small { margin-left: auto; }
+.iso-explain .iso-open, .iso-explain .iso-more { color: var(--t-accent2); width: 100%; }
+.iso-steps > div { display: flex; align-items: baseline; gap: 6px; padding: 5px 10px; }
+.iso-steps > div + div { border-top: 1px solid var(--t-line); }
+.iso-steps small, .iso-toggle small { color: var(--t-text3); font-size: 10px; }
+.iso-steps small { min-width: 24px; }
+.iso-steps span { flex: 1; overflow-wrap: anywhere; }
+.iso-steps code { display: inline-block; max-width: 100%; color: var(--t-text3); }
+.iso-left, .iso-right { white-space: nowrap; font-weight: 500; }
+.iso-left { color: var(--t-edge-out); }
+.iso-right { color: var(--t-warn); }
+.iso-leaf { color: var(--t-ok); text-wrap: balance; }

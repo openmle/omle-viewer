@@ -40,6 +40,10 @@ test('feature ranges select their source feature by index', () => {
 
 test('scope terms distinguish nested nodes and aliased terminals use the visible graph IDs', () => {
   const graph = buildGraphData(model, null, new Set(), ['pipeline']);
+  const input = searchModel(items, 'pipeline input values')[0];
+  expect(input.label).toBe('values');
+  expect(input.selection).toEqual({ kind: 'input', id: 'x', compositePath: ['pipeline'] });
+  expect(searchModel(items, 'pipeline input x')[0]).toBe(input);
   for (const [query, key] of [['normalize pipeline', 'node:normalize'], ['input x', 'input:x'], ['output logits', 'output:logits']]) {
     const [result] = searchModel(items, query);
     const { kind, id, compositePath } = result.selection;

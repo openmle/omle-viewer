@@ -36,11 +36,12 @@ export function ShortcutHelp({ onDismiss }: { onDismiss: () => void }) {
       <div className="shortcut-groups">
         <div>
           <Group title="Viewer" items={[keys.help, keys.search, { ...keys.maximize, label: 'Maximize or restore canvas' }]} />
+          <Group title="Desktop panels" items={[keys.sidebar, keys.bottom, keys.inspector]} />
           <Group title="Graph" items={[keys.fit, keys.selection, keys.clear, keys.zoomIn, keys.zoomOut, keys.actual]} />
         </div>
         <div>
           <Group title="Search" items={[keys.navigate, keys.open, keys.closeSearch]} />
-          <Group title="Inference playback" items={[{ ...keys.play, label: 'Play or pause' }, keys.previous, keys.next]} />
+          <Group title="Inference playback" items={[{ ...keys.play, label: 'Play or pause' }, keys.previous, keys.next, keys.stepOut, keys.results]} />
           <Group title="JSON editor" items={[keys.loadJson, keys.indent]} />
           <Group title="URL input" items={[keys.loadUrl, keys.cancelUrl]} />
         </div>

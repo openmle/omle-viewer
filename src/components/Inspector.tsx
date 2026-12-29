@@ -1,4 +1,4 @@
-import { findNodeAtPath } from './graph/layout.ts';
+import { compositeScope, findNodeAtPath } from './graph/layout.ts';
 import { FONT } from './typography.ts';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { featureSource, inputFeatureRows, modelFeatures } from '../modelFeatures.ts';
@@ -59,6 +59,12 @@ export function Inspector() {
     (selection.compositePath ?? []).join('\0') === currentView.compositePath.join('\0')
   ))) {
     const node = findNodeAtPath(model.nodes ?? [], currentView.compositePath, currentView.nodeName);
+    // Standalone trees are executable nodes and have the same Execution
+    // tab as other models. Only ensemble members need the tree-only panel.
+    if (node?.tree && selection) return <div style={styles.root}>
+      <InspectorHeader />
+      <NodeView node={node} />
+    </div>;
     const tree = node?.tree_ensemble?.trees?.[currentView.treeIndex] ?? (currentView.treeIndex === 0 ? node?.tree : undefined);
     const ensemble = node?.tree_ensemble;
     return (
@@ -91,22 +97,12 @@ export function Inspector() {
 
   if (selection?.kind === 'input' || selection?.kind === 'feature') {
     if (selection.compositePath?.length) {
-      const cp = selection.compositePath;
-      const compositeNode = findNodeAtPath(model.nodes ?? [], cp.slice(0, -1), cp[cp.length - 1]);
-      const alias = compositeNode?.composite?.input_aliases?.find(a => a.to_name === selection.id);
-      const spec: import('@openmle/omle').InputSpec = { name: selection.id };
+      const port = compositeScope(model, selection.compositePath)?.inputs.find(p => p.internal === selection.id);
+      const spec = { name: port?.external ?? selection.id, type: port?.type };
       return (
         <div style={styles.root}>
           <InspectorHeader />
-          <InputOutputView spec={spec} kind="input" />
-          {alias && (
-            <div style={styles.content}>
-              <Section label="Input Alias">
-                <Row k="External name" v={alias.from_name} mono />
-                <Row k="Internal name" v={alias.to_name} mono />
-              </Section>
-            </div>
-          )}
+          <InputOutputView spec={spec} kind="input" internalName={selection.id} />
         </div>
       );
     }
@@ -138,19 +134,7 @@ export function Inspector() {
         <div style={styles.root}>
           <InspectorHeader />
           {out
-            ? (
-              <>
-                <InputOutputView spec={out as import('@openmle/omle').OutputSpec} kind="output" />
-                {alias && (
-                  <div style={styles.content}>
-                    <Section label="Output Alias">
-                      <Row k="Internal name" v={alias.from_name} mono />
-                      <Row k="External name" v={alias.to_name} mono />
-                    </Section>
-                  </div>
-                )}
-              </>
-            )
+            ? <InputOutputView spec={out} kind="output" internalName={selection.id} />
             : <div style={styles.content}><div style={styles.notFound}>Output not found</div></div>
           }
         </div>

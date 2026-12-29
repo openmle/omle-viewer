@@ -52,3 +52,13 @@
   .sample-toolbar button { padding-inline: 4px; }
   .sample-toolbar .generate-label { display: none; }
 }
+.capture-limit { display: flex; gap: 4px; align-items: center; }
+.capture-limit select {
+  color: var(--t-text2); font: inherit; border-radius: 5px; padding: 2px;
+  border: 1px solid var(--t-frame); background: var(--t-surface);
+}
+.sample-toolbar:has(.capture-limit) .sample-description { max-width: max(0px, calc(100cqi - 532px)); }
+@container (max-width: 466px) {
+  .sample-toolbar:has(.capture-limit) { flex-wrap: wrap; }
+  .sample-toolbar:has(.capture-limit) .generate-label { display: none; }
+}

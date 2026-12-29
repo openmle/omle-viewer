@@ -88,3 +88,10 @@
 }
 .detector-inlier { background: var(--t-ok-bg); }
 .detector-outlier { background: var(--t-err-bg); }
+
+.detector-view > .iso-summary { border-bottom: 1px solid var(--t-border); }
+.detector-view > .iso-summary summary { padding-inline: 16px; }
+.detector-view > .iso-summary > div { padding-inline: 16px; }
+.detector-path { margin-top: 6px; }
+.detector-path summary { color: var(--t-accent2); cursor: pointer; }
+.detector-path .iso-steps { max-height: 210px; margin-top: 6px; overflow: auto; background: var(--t-surface); }

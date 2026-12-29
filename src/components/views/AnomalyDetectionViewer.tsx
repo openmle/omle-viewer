@@ -4,7 +4,9 @@ import { ModelHeader } from './ModelHeader.tsx';
 import { useMemo, useState } from 'react';
 import { scalarToNumber, tensorToData, type AnomalyDetection, type Node, type StepSnapshot, type Tree } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
-import { capturedInput, detectorName, detectorParameters, isolationPath } from '../../anomalyDetection.ts';
+import { detectorName, detectorParameters } from '../../anomalyDetection.ts';
+import { IsolationSteps, IsolationSummary } from '../graph/explain/IsolationForestView.tsx';
+import { useDetectorTrace } from './useDebugRow.ts';
 import { useModelStep } from './useModelStep.ts';
 import { tvTensor, tvFloats } from '../shared/tensorValue.ts';
 import { TreeViewer } from './TreeViewer.tsx';
@@ -69,15 +71,14 @@ function DebugResults({ step, row, onChange, rows }: {
   );
 }
 
-function Forest({ trees, names, input }: {
-  trees: Tree[]; names: string[]; input: number[] | null;
+function Forest({ trees, names, debug }: {
+  trees: Tree[]; names: string[]; debug: ReturnType<typeof useDetectorTrace>;
 }) {
-  const { state: { model } } = useApp();
-  const [index, select] = useState(0);
+  const { index, select, trace } = debug;
   const tree = trees[index];
   const start = Math.floor(index / 64) * 64;
-  const visible = useMemo(() => trees.slice(start, start + 64), [trees, start]);
-  const paths = useMemo(() => input && visible.map(t => isolationPath(t, model, input)), [visible, model, input]);
+  const visible = trees.slice(start, start + 64);
+  const paths = trace?.paths.slice(start, start + 64);
   if (!tree) return <p>This forest contains no trees.</p>;
   const path = paths?.[index - start];
   const lengths = paths?.flatMap(p => p ? [p.length] : []);
@@ -87,6 +88,8 @@ function Forest({ trees, names, input }: {
   const label = sizes === lengths ? 'Adjusted path length' : 'Nodes per tree';
   return (
     <>
+      {trace ? <IsolationSummary trace={trace} showCalculation /> : debug.rows > 0 &&
+        <div className="iso-note">A complete numeric input row is needed to trace this forest.</div>}
       <div className="detector-forest">
         <div className="detector-controls">
           <strong>{label}</strong>
@@ -107,9 +110,13 @@ function Forest({ trees, names, input }: {
         </div>
         <div className="detector-caption">
           <b>{count} nodes</b>
-          {path ? <span>Adjusted path length <b>{fmt(path.length)}</b> · Shorter paths isolate this row sooner.</span>
-            : <span>Leaf values give the adjusted path length.</span>}
+          {path ? <span>Leaf #{path.leaf} · Adjusted path length <b>{fmt(path.length)}</b></span>
+            : <span>{trace ? 'Path unavailable for this tree.' : 'Leaf values give the adjusted path length.'}</span>}
         </div>
+        {path && <details className="detector-path">
+          <summary>Decision path · {path.splits.length} splits</summary>
+          <IsolationSteps path={path} names={names} />
+        </details>}
       </div>
       <div className="detector-tree">
         {tree.node_kind?.length
@@ -178,18 +185,16 @@ export function AnomalyDetectionViewer({ node, detector, featureNames }: {
   node: Node; detector: AnomalyDetection; featureNames: string[];
 }) {
   const [selection, setSelection] = useState(0);
-  const [debugRow, setDebugRow] = useState(0);
   const step = useModelStep();
-  const rows = Math.max(0, ...Object.values(step?.outputs ?? {}).map(t => t.data?.length ?? 0));
-  const row = debugRow < rows ? debugRow : 0;
-  const input = useMemo(() => step ? capturedInput(node, step, row) : null, [node, step, row]);
+  const debug = useDetectorTrace(node, step);
+  const { rows, row } = debug;
   const parameters = detectorParameters(detector);
   return (
     <section className="detector-view" aria-label="Anomaly detection">
       <DetectorHeader ad={detector} names={featureNames} />
-      {step && rows > 0 && <DebugResults step={step} row={row} onChange={setDebugRow} rows={rows} />}
+      {step && rows > 0 && <DebugResults step={step} row={row} onChange={next => debug.select(debug.index, next)} rows={rows} />}
       {detector.isolation_forest
-        ? <Forest trees={detector.isolation_forest.trees ?? []} names={featureNames} input={input} />
+        ? <Forest trees={detector.isolation_forest.trees ?? []} names={featureNames} debug={debug} />
         : parameters[selection] ? (
           <>
             <div className="detector-tabs">

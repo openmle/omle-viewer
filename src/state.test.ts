@@ -43,3 +43,158 @@ describe('verification inputs in Debug', () => {
     expect(s.inferenceInputJson).toBe('{}');
   });
 });
+
+describe('panel visibility', () => {
+  it('keeps visibility separate from sizes, tabs, drafts and node selections', () => {
+    const prior = { ...initialState, inspectorWidth: 390, inferenceInputJson: 'draft', bottomTab: 'debug' as const };
+    let state = reducer(prior, { type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: false });
+    state = reducer(state, { type: 'SET_STEP_SELECTION', selection: node('step') });
+    expect(state.panels).toEqual({ sidebar: true, bottom: true, inspector: false });
+    state = reducer(state, { type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: true });
+    expect(state).toMatchObject({ panels: prior.panels, selection: node('step'), inspectorWidth: 390,
+      bottomTab: 'debug', inferenceInputJson: 'draft' });
+  });
+
+  it('opens only the bottom panel when sending a verification case to Debug', () => {
+    const hidden = { ...initialState, panels: { sidebar: false, bottom: false, inspector: false } };
+    const state = reducer(hidden, { type: 'REPLACE_DEBUG_INPUT', json: 'batch', verificationIndex: 0 });
+    expect(state.panels).toEqual({ sidebar: false, bottom: true, inspector: false });
+    expect(state.bottomTab).toBe('debug');
+  });
+});
+
+it('closes a model and clears playback and navigation without changing hidden panels', () => {
+  const panels = { sidebar: false, bottom: false, inspector: false };
+  const open = reducer({ ...initialState, model: {}, panels, inferenceSteps: [], inferenceStepIdx: 0 },
+    { type: 'NAV_PUSH', entry: { view: { kind: 'composite', compositePath: ['prep'] }, label: 'prep' } });
+  const closed = reducer(open, { type: 'CLEAR_MODEL' });
+  expect(closed).toMatchObject({ model: null, panels, inferenceSteps: null, inferenceStepIdx: -1, navCursor: 0 });
+  expect(closed.navHistory).toEqual(initialState.navHistory);
+});
+
+describe('composite debug navigation', () => {
+  function step(nodeName: string, children?: AppState['inferenceSteps']) {
+    return { nodeName, nodeId: 'node:' + nodeName, inputs: {}, outputs: {},
+      warnings: [], durationMs: 1, children: children ?? undefined };
+  }
+  const steps = [
+    step('cast'),
+    step('prep', [step('scale'), step('encode', [step('index'), step('encode')]), step('assemble')]),
+    step('predict'),
+  ];
+  const run = reducer(initialState, { type: 'SET_INFERENCE_STEPS', steps });
+  const parent = reducer(run, { type: 'SET_INFERENCE_STEP_IDX', idx: 1 });
+  const open = (state: AppState, path: string[]) => reducer(state, {
+    type: 'NAV_PUSH', entry: { view: { kind: 'composite', compositePath: path }, label: path[path.length - 1] },
+  });
+
+  it('supports a direct jump past a composite and starts a drilled graph at the first child regardless of parent index', () => {
+    const next = reducer(parent, { type: 'SET_INFERENCE_STEP_IDX', idx: 2 });
+    expect(next.selection).toEqual(node('predict'));
+    expect(next.navCursor).toBe(0);
+    const child = reducer(parent, { type: 'SET_INFERENCE_STEP_IDX', path: ['prep'], idx: 0 });
+    expect(child.inferenceStepIdx).toBe(0);
+    expect(child.selection).toEqual({ ...node('scale'), compositePath: ['prep'] });
+    expect(child.inferenceSteps).toBe(steps);
+    expect(open(parent, ['prep']).selection).toEqual(child.selection);
+  });
+
+  it('jumps directly to a child and restores the enclosing step at each level', () => {
+    let s = reducer(run, { type: 'SET_INFERENCE_STEP_IDX', path: ['prep'], idx: 2 });
+    expect(s.selection).toEqual({ ...node('assemble'), compositePath: ['prep'] });
+    s = reducer(s, { type: 'SET_INFERENCE_STEP_IDX', path: ['prep', 'encode'], idx: 0 });
+    expect(s.navCursor).toBe(2);
+    expect(s.selection).toEqual({ ...node('index'), compositePath: ['prep', 'encode'] });
+    s = reducer(s, { type: 'SET_INFERENCE_STEP_IDX', idx: 1 });
+    expect(s.selection).toEqual({ ...node('encode'), compositePath: ['prep', 'encode'] });
+    s = reducer(s, { type: 'STEP_OUT' });
+    expect(s.selection).toEqual({ ...node('encode'), compositePath: ['prep'] });
+    expect(s.inferenceStepIdx).toBe(1);
+    s = reducer(s, { type: 'SET_INFERENCE_STEP_IDX', idx: 2 });
+    s = reducer(s, { type: 'STEP_OUT' });
+    expect(s.selection).toEqual(node('prep'));
+    expect(s.inferenceStepIdx).toBe(1);
+    expect(s.navCursor).toBe(0);
+    expect(s.inferenceSteps).toBe(steps);
+    expect(reducer(s, { type: 'STEP_OUT' })).toBe(s);
+  });
+
+  it('synchronizes breadcrumbs, Back and Forward with the visible graph', () => {
+    const inner = open(open(run, ['prep']), ['prep', 'encode']);
+    const outer = reducer(inner, { type: 'NAV_BACK' });
+    expect(outer.selection?.id).toBe('encode');
+    expect(outer.inferenceStepIdx).toBe(1);
+    const again = reducer(outer, { type: 'NAV_FORWARD' });
+    expect(again.inferenceStepIdx).toBe(0);
+    expect(again.selection?.id).toBe('index');
+    const top = reducer(again, { type: 'NAV_GOTO', cursor: 0 });
+    expect(top.selection).toEqual(node('prep'));
+    expect(top.inferenceStepIdx).toBe(1);
+  });
+
+  it('does not use a parent snapshot when children are missing or a trace was cleared', () => {
+    const request = { type: 'SET_INFERENCE_STEP_IDX' as const, path: ['prep'], idx: 0 };
+    for (const children of [undefined, []]) {
+      const s = reducer(run, { type: 'SET_INFERENCE_STEPS', steps: [step('prep', children)] });
+      expect(reducer(s, request)).toBe(s);
+      const inside = open(s, ['prep']);
+      expect(inside.inferenceStepIdx).toBe(-1);
+      expect(reducer(inside, { type: 'NAV_BACK' }).inferenceStepIdx).toBe(0);
+    }
+    const cleared = reducer(parent, { type: 'SET_INFERENCE_STEPS', steps: null });
+    expect(reducer(cleared, request)).toBe(cleared);
+    expect(reducer(run, { ...request, idx: 3 })).toBe(run);
+  });
+});
+
+describe('composite playback', () => {
+  const step = (nodeName: string) => ({ nodeName, nodeId: 'node:' + nodeName,
+    inputs: {}, outputs: {}, warnings: [], durationMs: 1 });
+  const steps = [
+    { ...step('prep'), children: [{ ...step('encode'), children: [step('a'), step('b')] }] },
+    step('predict'),
+  ];
+
+  const toggle = { type: 'TOGGLE_COMPOSITE_STEPS' as const, path: [], idx: 0 };
+
+  it('keeps the current step and recorded results when toggling other groups', () => {
+    const run = reducer({ ...initialState, inferenceOutputJson: 'result' }, { type: 'SET_INFERENCE_STEPS', steps });
+    expect(run.selection).toEqual(node('prep'));
+    expect(run.collapsedComposites.size).toBe(0);
+    const last = reducer(run, { type: 'SET_INFERENCE_STEP_IDX', idx: 1 });
+    const single = reducer(last, toggle);
+    expect(single.selection).toEqual(node('predict'));
+    expect(single.collapsedComposites).toEqual(new Set([JSON.stringify(['prep'])]));
+    expect(single.inferenceSteps).toBe(steps);
+    expect(single.inferenceOutputJson).toBe('result');
+    expect(reducer(single, toggle).collapsedComposites.size).toBe(0);
+    expect(reducer(single, { ...toggle, idx: 1 })).toBe(single);
+    expect(reducer(single, { type: 'CLEAR_MODEL' }).collapsedComposites.size).toBe(0);
+  });
+
+  it('returns to a collapsed parent and reveals ancestors when jumping directly to children', () => {
+    const run = reducer(initialState, { type: 'SET_INFERENCE_STEPS', steps });
+    const jump = { type: 'SET_INFERENCE_STEP_IDX' as const, path: ['prep', 'encode'], idx: 1 };
+    const child = reducer(run, jump);
+    const inner = reducer(child, { ...toggle, path: ['prep'] });
+    expect(inner.selection).toEqual({ ...node('encode'), compositePath: ['prep'] });
+    const outer = reducer(inner, toggle);
+    expect(outer.selection).toEqual(node('prep'));
+    expect(outer.collapsedComposites.size).toBe(2);
+    expect(reducer(outer, toggle).collapsedComposites).toEqual(inner.collapsedComposites);
+    const revealed = reducer(outer, jump);
+    expect(revealed.selection).toEqual(child.selection);
+    expect(revealed.collapsedComposites.size).toBe(0);
+  });
+
+  it('moves from a final child to the next parent step and back, even with identical local indices', () => {
+    const run = reducer(initialState, { type: 'SET_INFERENCE_STEPS', steps });
+    const child = reducer(run, { type: 'SET_INFERENCE_STEP_IDX', idx: 1, path: ['prep', 'encode'] });
+    const parent = reducer(child, { type: 'SET_INFERENCE_STEP_IDX', idx: 1, path: [] });
+    expect(parent.selection).toEqual(node('predict'));
+    expect(parent.navCursor).toBe(0);
+    const back = reducer(parent, { type: 'SET_INFERENCE_STEP_IDX', idx: 1, path: ['prep', 'encode'] });
+    expect(back.selection).toEqual(child.selection);
+    expect(back.navHistory).toEqual(child.navHistory);
+  });
+});

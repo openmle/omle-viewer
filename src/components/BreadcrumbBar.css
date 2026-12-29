@@ -1,0 +1,19 @@
+.breadcrumb-path {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.breadcrumb-with-panels {
+  container: breadcrumb / inline-size;
+  flex-wrap: wrap;
+}
+
+/* Both resizable sidebars can leave only 272px for the center column. */
+@container breadcrumb (max-width: 390px) {
+  .breadcrumb-path { order: 1; flex-basis: 100%; padding-bottom: 4px; }
+  .breadcrumb-search { margin-left: auto; }
+}

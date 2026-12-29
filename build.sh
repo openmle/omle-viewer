@@ -13,10 +13,6 @@ npm install
 echo "==> Building self-contained viewer HTML..."
 npm run build:singlefile
 
-echo "==> Copying viewer.html to $STATIC_DIR..."
-mkdir -p "$STATIC_DIR"
-cp "$SCRIPT_DIR/dist-singlefile/index.html" "$STATIC_DIR/viewer.html"
-
 echo "==> Static files:"
 ls -lh "$STATIC_DIR/"
 echo ""
