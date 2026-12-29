@@ -1,18 +1,19 @@
 import type { ReactNode } from 'react';
 import { ChartButton } from './charts/ChartButton.tsx';
 import type { SerializedTensor } from '@openmle/omle';
-import { viewerTitles, type ViewerKind } from '../../modelViewer.ts';
+import { isTransformation, viewerTitles, type ViewerKind } from '../../modelViewer.ts';
 import { formatNumber } from '../shared/formatNumber.ts';
 import { useModelStep } from './useModelStep.ts';
 import './ModelHeader.css';
 
 type Fact = [string, string | number | undefined];
 
-function outputPreview(tensor: SerializedTensor) {
+function outputPreview(tensor: SerializedTensor, row: number) {
   if (!tensor.data?.length) return '—';
   const width = tensor.shape.slice(1).reduce((a, b) => a * b, 1);
-  const values = tensor.data.slice(0, Math.min(4, width))
+  const values = tensor.data.slice(row * width, row * width + Math.min(4, width))
     .map(v => typeof v === 'number' ? formatNumber(v) : String(v));
+  if (!values.length) return '—';
   if (width > values.length) values.push('…');
   return width === 1 ? values[0] : '[' + values.join(', ') + ']';
 }
@@ -26,8 +27,8 @@ export function ModelHeader({ kind, facts, title, badge, chart }: {
     : task === 'multiclass' ? 'Multiclass classification'
     : task === 'task_type_unspecified' || task === '—' ? '' : task.replace(/_/g, ' ');
   const summary = facts.filter(([key, value]) => key !== 'Task' && value != null && value !== '—');
-  // Rules and anomaly detectors have their own row selectors and trace summaries.
-  const outputs = step && kind !== 'anomaly_detection' && kind !== 'association_rules'
+  // Views with row selectors render their own trace summaries.
+  const outputs = step && !isTransformation(kind) && kind !== 'anomaly_detection' && kind !== 'association_rules'
     ? Object.entries(step.outputs) : [];
   return (
     <header className="model-header">
@@ -42,8 +43,8 @@ export function ModelHeader({ kind, facts, title, badge, chart }: {
         ))}
       </dl>}
       {outputs.length > 0 && <div className="model-debug">
-        <strong>Debug{outputs.some(([, t]) => t.shape[0] > 1) && ' · Row 1'}</strong>
-        {outputs.map(([name, tensor]) => <span key={name}>{name} <b>{outputPreview(tensor)}</b></span>)}
+        <strong>Debug{outputs.some(([, t]) => t.shape[0] > 1) && ' · Row ' + ((step?.row ?? 0) + 1)}</strong>
+        {outputs.map(([name, tensor]) => <span key={name}>{name} <b>{outputPreview(tensor, step?.row ?? 0)}</b></span>)}
       </div>}
     </header>
   );

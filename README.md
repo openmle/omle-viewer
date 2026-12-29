@@ -74,17 +74,23 @@ when local storage is available. Separate temporary HTML files opened by the
 CLI may have independent preferences.
 
 ### Graph canvas
+- **Switch or close a model** — when the outline is hidden, use the folder icon beside the model name to open another `.omle` or `.json` file. Click **×** beside the name to close the model and return to the welcome screen. Both controls are also available on narrow screens and in maximized mode.
 - **Search model** — click the magnifying glass or press `Ctrl+K` (`⌘K` on Mac). Search by name, type, operator, or composite path. For example, `node scaler` narrows results to matching nodes. Use ↑ and ↓ to navigate, Enter to open, or Esc to dismiss. Search shows the first 100 matches.
 - **Zoom to selection** — select a node, input, or output and press `Z` or click ◎. Search results center the matching card automatically. Feature matches highlight the corresponding row in the input inspector. Tensors open in the inspector.
-- **Maximize canvas** — click the expand icon next to search to hide the surrounding panels. Click again to restore them with their previous sizes.
+- **Panel visibility** — use the three layout icons between search and maximize to toggle the left outline, bottom panel and right inspector independently. A blue section marks a visible panel. The browser remembers panel visibility, sizes and the active bottom tab when local storage is available. On narrow screens, use **Outline**, **Bottom** and **Inspector** above the graph.
+- **Maximize canvas** — click the expand icon to temporarily hide the surrounding panels. Click again to return to your chosen layout.
 - **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in the outline brings it into view at the current zoom.
+- **Move a node** — drag a node with the left mouse button to reposition it. Its connections follow. If a branch is focused, choose **Reset focus** first.
+- **Zoom detail** — below 30%, cards emphasize operator icons and types. At 30–70%, cards show names and types. At 70% and above, cards show full details. Hover or select a card to reveal its details at any zoom.
+- **Focus** — right-click a node or select it and click **•••** on the canvas toolbar. Choose **Upstream dependencies**, **Downstream dependencies** or **Connected pipeline** to see all paths through that node. **Reset focus** or `Esc` restores the graph. Selecting a node outside the focused paths also restores the full graph.
 - **Drag nodes** — reposition individual nodes manually; layout resets when a new model is loaded.
 - **Auto-layout** — Sugiyama-style layered layout (topological rank → barycenter sort → stacked columns).
 - **Mini-map** — fixed overlay in the bottom-right corner with a viewport rectangle; click to navigate.
 - **Hover** — Point at a node to highlight its card and direct connections while keeping the current selection.
 - **Lineage highlighting** — select a node to trace its full upstream and downstream connections. Click empty canvas space or press `Esc` to clear the selection. In the light theme, unrelated branches use neutral colors so labels stay readable.
 - **Collapse / expand nodes** — toggle the output-port list on any node to reduce visual clutter.
-- **Composite drill-down** — click ⊕ on a composite node to enter its nested canvas; a breadcrumb trail lets you navigate back up. Shows inherited inputs, input aliases, internal nodes, output aliases, and published outputs.
+- **Composite drill-down** — double-click a composite node or click **View** to see its nested graph, including inherited inputs, aliases, internal nodes and published outputs. Both work during playback. Use the breadcrumbs to navigate back.
+- **Feature lineage** — select an input and click the branching icon on the canvas toolbar. **From input** follows that feature through preprocessing and highlights the relevant graph edges. **From model** traces a model input slot back to its sources. Click a stage to inspect it, including inside a composite. Press `Esc` to close the panel.
 - **Scope view** — toggle ⊞ to open a side panel that lists the names visible in the namespace after each execution step, grouped by the node that introduced them.
 
 ### Keyboard shortcuts
@@ -97,11 +103,16 @@ Press `?` to open the shortcut guide and `Esc` to close it. Hover over a control
 | `Esc` | Dismiss search or clear the graph selection |
 | `Z` | Zoom to the selected card |
 | `F` | Fit the full graph to the canvas |
+| `Shift+L` | Toggle the left outline on desktop |
+| `Shift+B` | Toggle the bottom panel on desktop |
+| `Shift+I` | Toggle the right inspector on desktop |
 | `Shift+F` | Maximize the canvas or restore panels |
 | `1` | Reset zoom to 100%, also available by clicking the zoom percentage |
 | `+` / `-` | Zoom in or out |
 | `Space` | Play or pause inference |
+| `R` | Toggle step results during playback with the inspector hidden on desktop or in maximized mode |
 | `←` / `→` | Step backward or forward through inference |
+| `↑` | Step out of a composite to its parent graph |
 
 Graph shortcuts pause while you edit text or use the JSON editor. Space activates a focused button. Click the graph to return keyboard control to the canvas.
 
@@ -109,7 +120,11 @@ Graph shortcuts pause while you edit text or use the JSON editor. Space activate
 Input cards show up to five feature names. A **+N more** row counts the remaining features.
 Select the input to see the full list in the inspector.
 
-Each node card shows:
+Cards with a dedicated viewer have a **View** button with an eye icon. Click it or focus it and press
+**Enter** or **Space**. Select any node to inspect its inputs, outputs and attributes. For composite nodes,
+**View** opens the nested graph. You can also choose **View graph** in the inspector.
+
+Each node card shows the following details.
 - Node name and body-type badge (`Tree`, `Ensemble`, `Linear`, `NeuralNet`, etc.)
 - Operator-specific icon (🌳 tree/ensemble, 📐 linear, 🧠 neural net, 🎲 naïve Bayes, ⬡ clustering, ⊗ SVM, ☑ scorecard/ruleset, 📦 composite, ⚙ generic)
 - Output port list with names and type labels
@@ -119,6 +134,58 @@ Each node card shows:
 - Cubic-bezier curves with arrowheads
 - Value name shown on hover / when selected
 - Hover tooltip: tensor name, dtype, shape, measure level, output role
+
+### Feature lineage
+
+Slot numbers start at zero and ranges include both endpoints. In the Spark Adult random forest example, `education` becomes one-hot slots 8–23 and enters the forest at slots 15–30. You can also start a reverse trace by clicking the feature name on a tree split or in a linear or linear SVM coefficient table.
+
+Lineage describes how inputs are assembled. A feature reaching a model does not establish its influence on a prediction. The panel marks possible dependencies when it cannot determine the exact slot mapping.
+
+The viewer indexes up to 500,000 slots across inputs and node outputs, including composite boundaries.
+
+### Transformation viewers
+
+Look for the **View** badge on graph nodes. Double-click a supported node or select it and choose **View transformation** in the inspector.
+
+- **StandardScaler, RobustScaler, MaxAbsScaler and MinMaxScaler** — Compare fitted parameters across features,
+  check the scaling formula and sort by output magnitude during debugging.
+- **Bucketizer and Discretizer** — Choose a feature to inspect its intervals and mapped values.
+  Debug highlights the first matching interval for the selected row and shows the recorded output.
+- **QuantileTransformer** — Select a feature to plot fitted values against percentiles. Debug marks
+  the input on the curve and explains interpolation, ties and the conversion to a normal distribution.
+- **CountVectorizer** — Search the vocabulary by term or index. Debug maps tokens to their columns,
+  identifies ignored words and shows how repeated tokens contribute to counts or binary indicators.
+- **TfIdfTransformer** — Compare inverse document frequency (IDF) weights and sort by magnitude.
+  Debug shows the incoming term frequency multiplied by its IDF weight. Use **Nonzero outputs only**
+  to focus on terms that contributed to the selected row.
+- **OrdinalEncoder and OneHotEncoder** — Search categories, inspect their encoded values or output slots, and filter to matches for the selected row.
+- **Concat and TakeSlots** — Select an output slot to trace it back to its input feature. Use **Discarded only** to see which features a selection removed.
+- **Derive** — Explore the formula and expand or collapse branches of its expression tree.
+- **PolynomialFeatures** — Choose a degree or click an input to find every term that uses it. Debug shows the factors and recorded product.
+- **Imputer** — Inspect shared or per-feature fill values and filter to the entries replaced during inference.
+- **Cast** — Compare declared types and full-precision values before and after conversion.
+- **MapValues** — Search the lookup table and see which key, default, or missing-value rule applied.
+- **Linear projections, PCA and TruncatedSVD** — Select a component and chart its feature weights or calculated contributions.
+  Spark and scikit-learn PCA pipelines can export the projection as an OMLE `Linear` node without a prediction task.
+- **Normalizer** — See how each feature contributes to the row norm and compare the normalized values.
+- **PowerTransformer, NormContinuous and SplineTransformer** — Plot the fitted transformation or basis curves and locate the selected input.
+- **LabelEncoder, TargetEncoder, LabelBinarizer and MultiLabelBinarizer** — Trace categories to fitted values or indicator columns.
+- **MissingIndicator and KNNImputer** — Identify missing features and inspect neighbor distances and weights for an imputed value.
+- **FastICA, FactorAnalysis, KernelPCA and SparsePCA** — Explore component weights, loadings or kernel similarities.
+- **NMF and LatentDirichletAllocation** — Inspect fitted components and topic weights alongside the output for each row.
+- **Tokenizer, RegexTokenizer, NGram and StopWordsRemover** — Inspect tokenization settings, token sequences, n-gram windows and removed words.
+- **FeatureHasher and HashingVectorizer** — Trace keys to buckets and see which keys collide.
+- **Word2Vec** — Select an embedding dimension to compare word contributions with the pooled output.
+- **WeightedSum, WeightedAverage and WeightedMedian** — Compare input weights, contributions and cumulative weights.
+- **MajorityVote, WeightedMajorityVote, SAMMEVote and SoftVote** — Inspect vote totals or contributions to each class.
+
+For simple comparisons such as `Binarizer` and `NormDiscrete`, see **Explanation** in the inspector during debugging.
+
+Run **Debug** to see recorded inputs and outputs. If the trace includes multiple rows, use the row selector to switch between them.
+The **Capture** setting in Debug controls how many values are recorded per tensor. A dash (—) marks unavailable values.
+The viewer labels partial tensors with the number of captured values. Use **show more** to page through captured values, or increase **Capture** and run again for a longer trace.
+The expression tree and projection viewer label results computed from recorded inputs as **Calculated**.
+When the model omits the polynomial powers matrix, the viewer generates a preview of up to 10,000 terms through degree 64.
 
 ### Model viewers
 
@@ -150,6 +217,18 @@ Run **Debug** with a viewer open to see that node's results. The output preview 
 of a batch and up to four values per output. Anomaly detection and association rules have row selectors
 for inspecting individual examples.
 
+### Debug explanations
+
+Select a node during a debug run and open **Inspector → Execution → Explanation**.
+Each line pairs a calculation or mapping with the recorded output on the right.
+For example, a scaler shows the input, mean and scale for each feature. A classifier
+shows how it selects a label from the probabilities. Expand **Calculated details** where
+available to inspect individual terms, neighbors or network layers.
+
+Use the row selector to inspect a batch. The viewer reconstructs intermediate calculations
+from model parameters and captured inputs. It marks partial traces and unavailable values.
+When an operator has no known calculation, the panel identifies it and keeps the recorded result.
+
 ### Anomaly detection
 
 The header shows the detection mode, threshold and which direction indicates more anomalous scores
@@ -162,9 +241,16 @@ when the model supplies them.
 - **Local Outlier Factor** — Browse the reference samples and inspect the metric and neighbor count.
 - **Elliptic Envelope** — Switch between the location vector, covariance and precision matrices.
 
-Run **Debug** to see the captured outputs for a row. For an isolation forest, the bars switch
-from node counts to adjusted path lengths and the tree highlights the row's path. This requires
-a complete input row in the debug trace. Partial rows still show their captured outputs.
+Run **Debug** and select the Isolation Forest node. In the inspector's **Execution** tab, expand a tree
+to follow the row's feature values, split thresholds and branch choices down to the leaf.
+Sort by shortest path to find the trees that isolated this row most quickly.
+Use **View tree** to open the highlighted path in the diagram. The inspector and diagram share the selected tree and row.
+
+In **Explanation**, the calculations show how the mean adjusted path leads to the anomaly score,
+decision value and prediction. Expand **Mean adjusted path** to see the total adjusted length
+divided by the tree count and the reference length calculated from `max_samples`. Each tree
+shows its split count and leaf adjustment. If the trace lacks a complete numeric input row, the viewer
+shows the recorded outputs and skips the path calculation.
 
 ### Association rules
 
@@ -179,10 +265,23 @@ baskets captured in the debug trace.
 ### Inference playback
 Click **Run** in the **Debug** tab to step through execution on the graph.
 - A playback bar appears at the bottom of the canvas (⏮ ⏪ ▶/⏸ ⏩ ⏭).
-- Progress track with per-node dot markers; warning dots are highlighted.
+- Click a marker or the track to pause at a step.
+- **Composite steps** are grouped in a box on the timeline. Selecting the box previews the composite without advancing the step count. Each dot inside represents a recorded step. For a three-step composite followed by a classifier, playback starts at **0 / 4** with the box highlighted. The first three clicks on **Next** visit the children. The fourth opens the classifier in the parent graph at **4 / 4**.
+- Each composite starts expanded. **Double-click its timeline box** to collapse the group into one step. Its square marker shows the number of direct children. Double-click the square to expand the group again. You can also select the group and use the arrow beside its name.
+- **Next** and **Play** visit children of expanded groups and skip the children of collapsed groups. **Previous** follows the reverse order. Changing a group pauses playback and reuses the recorded run. **View** opens the child graph and expands its group.
+- **Step out** (`↑`) returns to the enclosing step.
+- **Child steps** in **Inspector → Execution** or **Step results** lists recorded children in execution order with durations and warnings. Click a child to jump directly to it. You can repeat this inside nested composites. Navigation reuses the original debug run.
+- **Execution profile** — after a debug run, click the bar chart on the canvas toolbar. The table starts with the slowest recorded node. Sort by step, name, duration or share of node time. Click a row to jump to that step. The graph uses green for durations below 25% of the slowest step, yellow from 25% to under 75%, and red from 75% upward.
+- The profile sums recorded steps in the current graph. Open a composite to see its internal steps separately. Durations come from one run and can round to zero at the browser’s clock resolution.
+- **Breakpoints** — right-click an operator or select it and choose **••• → Add breakpoint**. A red dot marks the node and step. Playback pauses when it reaches the node. Choose **Play** to continue. Child breakpoints apply while their group is expanded. A breakpoint on the composite pauses playback before its children. They last until you close or replace the model.
+- **Hover over an edge** to see the recorded shape, type and a preview. Numeric tensors also show minimum, maximum and missing count for the captured values.
+- **Capture** — choose 50, 256 (default), 1,024 or 4,096 values per tensor. This affects memory used by step snapshots, including nested graphs. Final predictions always use the full inputs.
+- Editing the input JSON or changing capture limits clears the previous trace. Failed runs show an error in Debug. If a node fails during execution, any steps recorded for that run remain available for diagnosis.
 - The active node gets a blue glow; executed nodes get a green tint; pending nodes are dimmed.
 - Input edges to the active node are colored blue; output edges green.
-- A value card appears beside the active node showing its input and output values (up to 50 elements), shape, and any warnings or null-propagation events.
+- **Inspector → Execution** shows recorded inputs and outputs, shapes, warnings and explanations. On narrow screens a compact value card also appears beside the active node.
+- Press **Shift+F** during playback to maximize the graph. **Step results** follows playback beside the graph or below it on narrow screens. Click a node to pause and preview its recorded values. Press **Esc** to return to the active step.
+- Click **Step results** or press **R** to hide or reopen the panel while keeping the current zoom and playback position. On desktop, hiding the inspector also makes this control available in the normal layout.
 - The canvas auto-scrolls to keep the active node visible during playback.
 
 ### Detail views (right inspector)
@@ -218,6 +317,17 @@ Selecting another sample starts a new comparison. If the initial inputs produce 
 
 ## Developing the viewer
 
+For configurable capture, use an engine that supports `runWithSteps(inputs, { maxTensorElements })`.
+With a sibling checkout of `omle.js`, run `OMLE_JS_LOCAL=1 npm run dev` or
+`OMLE_JS_LOCAL=1 npm run build:singlefile`. Older engines such as `@openmle/omle@0.6.1`
+use a fixed 50-value preview and the viewer hides the capture selector.
+
+The single-file build also refreshes `python/src/omle_viewer/static/viewer.html`.
+Install the viewer once with `python -m pip install -e ./python` in your development
+environment so the CLI and notebooks use that build. Reopen the CLI viewer or
+rerun the notebook display cell after rebuilding. Existing tabs and notebook
+outputs contain a snapshot of the viewer.
+
 ```bash
 npm install
 npm run dev
@@ -237,7 +347,7 @@ npm run preview   # serve the production build locally
 1. **Load a model** — drag-and-drop a `.json` or `.omle` file onto the empty canvas, or use the file input.
 2. **Explore the graph** — pan with drag, zoom with scroll. Click a node to inspect it in the right panel.
 3. **Trace lineage** — click a node; its upstream and downstream subgraph highlights automatically.
-4. **Enter a composite** — click ⊕ on a composite node to drill into its nested graph. Use the breadcrumb to navigate back.
+4. **Enter a composite** — click **View** on a composite node to drill into its nested graph. Use the breadcrumb to navigate back.
 5. **Run inference** — open **Inference** and edit a number or choose a category. Predictions update automatically without changing the graph. When a model provides no category list, string fields accept free text. For a variable-length basket, enter comma-separated items.
 6. **Step through execution** — choose **Open in Debug** to copy the current values into the JSON editor, then click **Run**. Use the playback bar to inspect each node's inputs and outputs.
 

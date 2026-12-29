@@ -72,10 +72,10 @@ function ContribRow({
   );
 }
 
-export function LinearView({ explain }: { explain: LinearExplain }) {
+export function LinearView({ explain, projection }: { explain: LinearExplain; projection?: boolean }) {
   const { intercept, contributions, rawScores, finalScores } = explain;
   const outWidth  = finalScores.length;
-  const multiclass = outWidth > 2;
+  const multiclass = projection ? outWidth > 1 : outWidth > 2;
 
   const maxAbs = contributions.reduce((m, c) => Math.max(m, c.absContribution), 0);
 
@@ -99,7 +99,7 @@ export function LinearView({ explain }: { explain: LinearExplain }) {
         <div style={{ width: 100, paddingLeft: 10, fontSize: 9, color: C.label, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Feature</div>
         <div style={{ width: 52, fontSize: 9, color: C.label, textAlign: 'right', paddingRight: 8 }}>Value</div>
         <div style={{ flex: 1, paddingLeft: 2, fontSize: 9, color: C.label, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          {multiclass ? 'Contrib per class' : 'Contribution'}
+          {multiclass ? projection ? 'Contrib per component' : 'Contrib per class' : 'Contribution'}
         </div>
       </div>
 
@@ -135,7 +135,7 @@ export function LinearView({ explain }: { explain: LinearExplain }) {
         {rawScores.some((r, i) => Math.abs(r - finalScores[i]) > 1e-9) && (
           <ScoreRow label="raw score" scores={rawScores} color={C.dim} />
         )}
-        <ScoreRow label="final score" scores={finalScores} color={C.score} />
+        <ScoreRow label={projection ? 'output' : 'final score'} scores={finalScores} color={C.score} />
       </div>
     </div>
   );

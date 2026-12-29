@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, useCallback, useRef, useState, useEffect } from 'react';
-import { fromJSON, fromProtoBinary, validate, Engine, validateInputs } from '@openmle/omle';
+import { fromJSON, fromProtoBinary, validate, validateInputs } from '@openmle/omle';
 import type { AppState, Action, LogEntry } from './state.ts';
 import { reducer, initialState } from './state.ts';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -8,7 +8,8 @@ import { Inspector } from './components/Inspector.tsx';
 import { BottomPanel } from './components/BottomPanel.tsx';
 import { useRuntimeVerification } from './useRuntimeVerification.ts';
 import { useIsNarrow } from './useIsNarrow.ts';
-import { loadLayout, saveLayout } from './layoutPreference.ts';
+import { loadLayout, saveLayout, type Panel } from './layoutPreference.ts';
+import { firstWarning, runForDebug } from './debugTrace.ts';
 import { prettyJson } from './copyJson.ts';
 import { fetchModelBytes, fileNameFromUrl, sniffFormat } from './modelUrl.ts';
 
@@ -22,6 +23,7 @@ interface AppContextValue {
   state: AppState;
   verification: ReturnType<typeof useRuntimeVerification>;
   dispatch: React.Dispatch<Action>;
+  openFilePicker: () => void;
   loadFile: (file: File) => Promise<void>;
   loadUrl: (url: string) => Promise<string | null>;  // returns error message or null on success
   loadJson: (text: string) => string | null;  // returns error message or null on success
@@ -45,7 +47,15 @@ export default function App({ initialModelJson, widgetMode = false }: {
   const [state, dispatch] = useReducer(reducer, initialState, initial => ({ ...initial, ...loadLayout() }));
   const verification = useRuntimeVerification(state.model, dispatch);
 
+  const [notice, setNotice] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const addLog = useCallback((level: LogEntry['level'], message: string) => {
+    setNotice(level === 'error' || level === 'warn' ? { message } : null);
     dispatch({ type: 'ADD_LOG', entry: { level, message } });
   }, []);
 
@@ -61,11 +71,11 @@ export default function App({ initialModelJson, widgetMode = false }: {
       const byteSize = new Blob([initialModelJson]).size;
       dispatch({ type: 'LOAD_MODEL', model, fileName: 'notebook-model', validation, fileSize: byteSize });
     } catch (e) {
-      dispatch({ type: 'ADD_LOG', entry: { level: 'error', message: `Failed to load model: ${(e as Error).message}` } });
+      addLog('error', `Failed to load model: ${(e as Error).message}`);
     }
   // Re-run when the serialized model string changes (widget.update() call)
 
-  }, [initialModelJson]);
+  }, [initialModelJson, addLog]);
 
   // Keep ?model= in the page address in sync with what's on screen: set for a
   // model loaded from a link, cleared for one from a local file, pasted JSON,
@@ -89,6 +99,9 @@ export default function App({ initialModelJson, widgetMode = false }: {
     const validation = validate(model);
     dispatch({ type: 'LOAD_MODEL', model, fileName: name, validation, fileSize: buf.byteLength });
   }, []);
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const openFilePicker = () => fileInput.current?.click();
 
   const loadFile = useCallback(async (file: File) => {
     try {
@@ -162,27 +175,49 @@ export default function App({ initialModelJson, widgetMode = false }: {
         const logSummary = missing.length > 0
           ? `Payload validation failed: missing ${missing.join(', ')}`
           : `Payload validation failed: ${inputCheck.issues[0].message}`;
-        dispatch({ type: 'SET_INFERENCE_OUTPUT', json: detail });
+        dispatch({ type: 'INFERENCE_ERROR', message: detail });
         addLog('error', logSummary);
         return;
       }
 
-      const engine = new Engine(model);
-      const { output, steps } = engine.runWithSteps(rawInputs);
-      dispatch({ type: 'SET_INFERENCE_OUTPUT', json: prettyJson(output) });
+      const { output, steps } = runForDebug(model, rawInputs, state.captureLimit);
+      const warning = firstWarning(steps);
+      const missing = model.outputs?.filter(out => !Object.prototype.hasOwnProperty.call(output, out.name));
+      if (missing?.length) {
+        const message = 'No result for ' + missing.map(out => out.name).join(', ') + (warning ? ' · ' + warning : '');
+        dispatch({ type: 'INFERENCE_ERROR', message });
+        addLog('error', message);
+      } else {
+        dispatch({ type: 'SET_INFERENCE_OUTPUT', json: prettyJson(output) });
+        if (warning) addLog('warn', warning);
+        else {
+          const level = steps.some(step => step.children?.length) ? 'top-level ' : '';
+          addLog('success', `Inference completed — ${steps.length} ${level}${steps.length === 1 ? 'step' : 'steps'}`);
+        }
+      }
+      // A caught node error can still provide useful steps from this run.
       dispatch({ type: 'SET_INFERENCE_STEPS', steps });
-      addLog('success', `Inference completed — ${steps.length} steps`);
     } catch (e) {
-      dispatch({ type: 'SET_INFERENCE_OUTPUT', json: null });
-      addLog('error', `Inference failed: ${(e as Error).message}`);
+      const message = (e instanceof SyntaxError ? 'Invalid JSON' : 'Inference failed') + ' · ' + (e as Error).message;
+      dispatch({ type: 'INFERENCE_ERROR', message });
+      addLog('error', message);
     } finally {
       dispatch({ type: 'SET_RUNNING_INFERENCE', running: false });
     }
   }, [state, addLog]);
 
   return (
-    <AppContext.Provider value={{ state, verification, dispatch, loadFile, loadUrl, loadJson, runInference }}>
+    <AppContext.Provider value={{ state, verification, dispatch, openFilePicker, loadFile, loadUrl, loadJson, runInference }}>
+      <input ref={fileInput} type="file" hidden accept=".json,.omle" onChange={e => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = '';
+        if (file) void loadFile(file);
+      }} />
       <Layout widgetMode={widgetMode} />
+      {notice && <div className="viewer-notice" role="alert">
+        <span>{notice.message}</span>
+        <button className="canvas-action" aria-label="Dismiss notification" onClick={() => setNotice(null)}>✕</button>
+      </div>}
     </AppContext.Provider>
   );
 }
@@ -191,14 +226,14 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
 function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   const { state, dispatch } = useApp();
-  const { sidebarWidth, inspectorWidth, bottomHeight, bottomTab } = state;
+  const { panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab } = state;
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    if (!dragging) saveLayout({ sidebarWidth, inspectorWidth, bottomHeight, bottomTab });
-  }, [dragging, sidebarWidth, inspectorWidth, bottomHeight, bottomTab]);
+    if (!dragging) saveLayout({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab });
+  }, [dragging, panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab]);
 
-  const startDrag = (panel: 'sidebar' | 'inspector' | 'bottom') => (e: React.MouseEvent) => {
+  const startDrag = (panel: Panel) => (e: React.MouseEvent) => {
     e.preventDefault();
     setDragging(true);
     // CSS can shrink a restored panel to fit a smaller window. Start at its visible size.
@@ -229,21 +264,29 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   const [drawer, setDrawer] = useState<'sidebar' | 'inspector' | null>(null);
   const [maximized, setMaximized] = useState(false);
   const hidePanels = maximized && !!state.model;
-  const hidden = hidePanels ? { display: 'none' } : undefined;
+  // Leave panels mounted to retain form drafts, scroll positions and open sections.
+  // The welcome screen has no panel controls, so always expose its file picker.
+  const hidden = (panel: Panel) => hidePanels || (state.model && !panels[panel])
+    ? { display: 'none' } : undefined;
+  const togglePanel = (panel: Panel) =>
+    dispatch({ type: 'SET_PANEL_VISIBLE', panel, visible: !panels[panel] });
   const showInspector = () => {
     setMaximized(false);
     if (isNarrow) setDrawer('inspector');
+    else if (!panels.inspector) dispatch({ type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: true });
   };
   const center = (
     <CenterPanel
       maximized={hidePanels}
+      narrow={isNarrow}
+      onTogglePanel={togglePanel}
       onToggleMaximize={() => setMaximized(value => !value)}
       drawerOpen={!!drawer}
       showInspector={showInspector}
     />
   );
 
-  useEffect(() => { setMaximized(false); }, [state.model]);
+  useEffect(() => { if (!state.model) setMaximized(false); }, [state.model]);
 
   useEffect(() => {
     if (state.verificationDebug) setDrawer(null);
@@ -260,13 +303,19 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
         style={{ ...styles.root, flexDirection: 'column', width: '100%',
                  ...(widgetMode ? { height: '100%' } : null) }}
       >
-        <div style={{ ...styles.mobileBar, ...hidden }}>
+        <div style={{ ...styles.mobileBar, display: hidePanels ? 'none' : 'flex' }}>
           <button
             style={{ ...styles.mobileBtn, ...(drawer === 'sidebar' ? styles.mobileBtnOn : null) }}
             onClick={() => setDrawer(d => (d === 'sidebar' ? null : 'sidebar'))}
             aria-label="Toggle model outline"
             aria-expanded={drawer === 'sidebar'}
           >☰ Outline</button>
+          {state.model && <button
+            style={{ ...styles.mobileBtn, ...(panels.bottom ? styles.mobileBtnOn : null) }}
+            aria-label="Toggle bottom panel"
+            aria-expanded={panels.bottom}
+            onClick={() => togglePanel('bottom')}
+          >Bottom</button>}
           <button
             style={{ ...styles.mobileBtn, ...(drawer === 'inspector' ? styles.mobileBtnOn : null) }}
             onClick={() => setDrawer(d => (d === 'inspector' ? null : 'inspector'))}
@@ -282,7 +331,7 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
           {/* The drag handle is pointless on touch, so the bottom panel keeps a
               fixed share of the viewport rather than a pixel height that was
               chosen for a desktop window. */}
-          <div style={{ ...styles.bottomPanel, height: '38%', ...hidden }}>
+          <div style={{ ...styles.bottomPanel, height: '38%', ...hidden('bottom') }}>
             <BottomPanel showInspector={showInspector} />
           </div>
         </div>
@@ -308,13 +357,13 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   return (
     <div style={{ ...styles.root, height: widgetMode ? '100%' : '100vh', width: widgetMode ? '100%' : '100vw' }}>
       {/* Left sidebar */}
-      <div style={{ ...styles.sidebar, width: sidebarWidth, ...hidden }}>
-        <Sidebar />
+      <div style={{ ...styles.sidebar, width: sidebarWidth, ...hidden('sidebar') }}>
+        <Sidebar showInspector={showInspector} />
       </div>
 
       {/* Sidebar resize handle */}
       <div
-        style={{ ...styles.handleV, ...hidden }}
+        style={{ ...styles.handleV, ...hidden('sidebar') }}
         onMouseDown={startDrag('sidebar')}
       />
 
@@ -326,23 +375,23 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
 
         {/* Bottom resize handle */}
         <div
-          style={{ ...styles.handleH, ...hidden }}
+          style={{ ...styles.handleH, ...hidden('bottom') }}
           onMouseDown={startDrag('bottom')}
         />
 
-        <div style={{ ...styles.bottomPanel, height: bottomHeight, maxHeight: '60%', ...hidden }}>
+        <div style={{ ...styles.bottomPanel, height: bottomHeight, maxHeight: '60%', ...hidden('bottom') }}>
           <BottomPanel showInspector={showInspector} />
         </div>
       </div>
 
       {/* Inspector resize handle */}
       <div
-        style={{ ...styles.handleV, ...hidden }}
+        style={{ ...styles.handleV, ...hidden('inspector') }}
         onMouseDown={startDrag('inspector')}
       />
 
       {/* Right inspector */}
-      <div style={{ ...styles.inspector, width: inspectorWidth, ...hidden }}>
+      <div style={{ ...styles.inspector, width: inspectorWidth, ...hidden('inspector') }}>
         <Inspector />
       </div>
     </div>

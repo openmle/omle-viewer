@@ -54,7 +54,7 @@ export function MiniMap({ compact, nodes, bbox, viewport, containerRef, onNaviga
   }, [mapScale, onNavigate]);
 
   return (
-    <div style={{ ...styles.container, bottom: compact ? 6 : 12 }}>
+    <div className="graph-minimap" style={{ ...styles.container, bottom: compact ? 'var(--map-bottom, 6px)' : 'var(--map-bottom, 12px)' }}>
       <svg
         ref={svgRef}
         width={MAP_W}

@@ -10,18 +10,18 @@ import { useTheme } from '../ThemeContext.tsx';
 import type { Selection } from '../state.ts';
 import { OMLEIconHtml, TreeEnsembleIconHtml, NeuralNetworkIconHtml } from './shared/OMLEIcon.tsx';
 
-export function Sidebar() {
-  const { state, dispatch, loadFile, verification } = useApp();
+export function Sidebar({ showInspector }: { showInspector?: () => void }) {
+  const { state, dispatch, openFilePicker, verification } = useApp();
   const { model, fileName, selection } = state;
   const { theme, toggleTheme } = useTheme();
 
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) loadFile(file);
-    e.target.value = '';
-  };
+  const openFile = <button style={styles.openBtn} onClick={openFilePicker}>Open file…</button>;
 
-  const select = (sel: Selection) => dispatch({ type: 'SET_SELECTION', selection: sel });
+  const select = (selection: Selection) => {
+    dispatch({ type: 'SET_SELECTION', selection });
+    // A graph card already shows the selection for nodes and terminals.
+    if (!['node', 'input', 'output'].includes(selection.kind)) showInspector?.();
+  };
 
   const [expandedInputs, setExpandedInputs] = useState<Set<string>>(new Set());
   const toggleInputExpand = (name: string) => setExpandedInputs(prev => {
@@ -47,22 +47,14 @@ export function Sidebar() {
         </div>
         <div style={{ flex: 1 }} />
         <div style={styles.sidebarFooter}>
-          <label style={styles.openBtn}>
-            Open file…
-            <input
-              type="file"
-              accept=".json,.omle"
-              style={{ display: 'none' }}
-              onChange={handleFileInput}
-            />
-          </label>
+          {openFile}
         </div>
       </div>
     );
   }
 
   const isSelected = (kind: string, id: string) =>
-    selection?.kind === kind && selection.id === id;
+    selection?.kind === kind && selection.id === id && !selection.compositePath?.length;
 
   return (
     <div style={styles.root}>
@@ -266,15 +258,7 @@ export function Sidebar() {
 
       {/* Bottom: re-open file */}
       <div style={styles.sidebarFooter}>
-        <label style={styles.openBtn}>
-          Open file…
-          <input
-            type="file"
-            accept=".json,.omle"
-            style={{ display: 'none' }}
-            onChange={handleFileInput}
-          />
-        </label>
+        {openFile}
       </div>
     </div>
   );
@@ -559,6 +543,8 @@ const styles: Record<string, React.CSSProperties> = {
   },
   openBtn: {
     display: 'block',
+    width: '100%',
+    fontFamily: 'inherit',
     textAlign: 'center',
     padding: '5px 12px',
     borderRadius: 5,

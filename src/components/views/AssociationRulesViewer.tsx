@@ -3,6 +3,8 @@ import { ModelHeader } from './ModelHeader.tsx';
 import { useMemo, useState } from 'react';
 import type { Node } from '@openmle/omle';
 import { capturedBaskets, matchRules, metrics, readRules, type Metric } from '../../associationRules.ts';
+import { traceSize } from '../../transformations.ts';
+import { useDebugRow } from './useDebugRow.ts';
 import { useModelStep } from './useModelStep.ts';
 import './AssociationRulesViewer.css';
 
@@ -42,13 +44,14 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
   const step = useModelStep();
   const input = step && Object.values(step.inputs)[0];
   const baskets = useMemo(() => capturedBaskets(input), [input]);
-  const [row, setRow] = useState(0);
+  const { captured } = traceSize(step);
+  const { row, setRow } = useDebugRow(node, captured);
   const [query, setQuery] = useState('');
   const [matchedOnly, setMatchedOnly] = useState(false);
   const [sort, setSort] = useState<Metric | ''>('');
   const [page, setPage] = useState(0);
   const data = useMemo(() => readRules(node), [node]);
-  const basket = baskets[row] ?? baskets[0];
+  const basket = baskets[row];
   const matches = useMemo(() => basket && 'rules' in data ? matchRules(data.rules, basket) : null, [data, basket]);
   const filtered = useMemo(() => {
     if ('error' in data) return [];
@@ -93,19 +96,21 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
           </select>
         )}
       </div>
-      {matches && (
+      {step && (
         <div className="rules-trace model-debug">
           <strong>Debug</strong>
-          {baskets.length > 1 && (
-            <select aria-label="Debug row" value={baskets[row] ? row : 0}
+          {captured > 1 && (
+            <select aria-label="Debug row" value={row}
               onChange={e => { setRow(Number(e.target.value)); setPage(0); }}>
-              {baskets.map((_, i) => <option key={i} value={i}>Row {i + 1}</option>)}
+              {Array.from({ length: captured }, (_, i) => <option key={i} value={i}>Row {i + 1}</option>)}
             </select>
           )}
-          <label><input type="checkbox" checked={matchedOnly}
-            onChange={e => { setMatchedOnly(e.target.checked); setPage(0); }} /> Matched only ({matches.size})</label>
-          <span>New items in model order</span>
-          {suggestions.length ? <Items values={suggestions} /> : <strong>None</strong>}
+          {matches ? <>
+            <label><input type="checkbox" checked={matchedOnly}
+              onChange={e => { setMatchedOnly(e.target.checked); setPage(0); }} /> Matched only ({matches.size})</label>
+            <span>New items in model order</span>
+            {suggestions.length ? <Items values={suggestions} /> : <strong>None</strong>}
+          </> : <span>Incomplete basket for this row</span>}
         </div>
       )}
       {input && baskets.length < input.shape[0] && (

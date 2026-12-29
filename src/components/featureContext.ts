@@ -1,7 +1,8 @@
 import type { Node, OMLEModel, NameRef } from '@openmle/omle';
 import { inputFeatureRows, modelFeatures } from '../modelFeatures.ts';
 import { expandRange } from './graph/layout.ts';
-import { tvShape } from './shared/tensorValue.ts';
+import { tvShape, tvTensor } from './shared/tensorValue.ts';
+import { tensorToData } from '@openmle/omle';
 
 // Infer the expected number of input columns from the node's own parameter tensors
 // (e.g. coefficient shape for Linear). Returns 0 if not determinable.
@@ -36,7 +37,7 @@ function inputs(node: Node): NameRef[] {
 
 // Resolve each input in node order. A model can mix raw columns and transformed
 // tensors, so the model-wide schema is not the index space used by a split.
-export function resolveFeatureContext(model: OMLEModel, node: Node) {
+export function resolveInputGroups(model: OMLEModel, node: Node) {
   const raw = inputFeatureRows(modelFeatures(model));
   const producers = new Map<string, Node>();
   for (const producer of model.nodes ?? []) {
@@ -59,12 +60,20 @@ export function resolveFeatureContext(model: OMLEModel, node: Node) {
     if (output?.field_names?.length) return output.field_names;
 
     if (producer && depth < 10) {
+      if (producer.op === 'CountVectorizer' && (!producer.domain || producer.domain === 'omle.text')) {
+        const vocab = producer.attributes?.find(a => a.name === 'vocabulary');
+        const tensor = tvTensor(vocab, model);
+        const terms = tensor ? Array.from(tensorToData(tensor).data, String) : vocab?.strings?.map(String);
+        if (terms?.length && (width <= 0 || terms.length === width)) return terms;
+      }
       const upstream = inputs(producer);
       if (producer.op === 'Concat') {
         const labels = upstream.flatMap(input => columns(input, 0, depth + 1));
         if (labels.length && (width <= 0 || labels.length === width)) return labels;
       }
-      if (upstream.length === 1 && ['Cast', 'StandardScaler', 'MinMaxScaler', 'Imputer', 'RobustScaler'].includes(producer.op ?? '')) {
+      if (upstream.length === 1 && ['Cast', 'StandardScaler', 'MinMaxScaler', 'MaxAbsScaler', 'Imputer',
+        'RobustScaler', 'Bucketizer', 'Discretizer', 'QuantileTransformer', 'TfIdfTransformer', 'Normalizer',
+        'PowerTransformer', 'NormContinuous', 'KNNImputer', 'LabelEncoder'].includes(producer.op ?? '')) {
         const labels = columns(upstream[0], width > 0 ? width : fallback, depth + 1);
         if (width <= 0 || labels.length === width) return labels;
       }
@@ -74,13 +83,21 @@ export function resolveFeatureContext(model: OMLEModel, node: Node) {
     return count > 1 ? Array.from({ length: count }, (_, i) => name + i) : [name];
   }
 
+  const fallback = refs.length === 1 ? inferNodeExpectedInputCols(model, node) : 0;
+  const groups = refs.map(ref => ({
+    ref, names: columns(ref, fallback), intermediate: producers.has(ref.value),
+  }));
+  return { groups, inputLabel };
+}
+
+export function resolveFeatureContext(model: OMLEModel, node: Node) {
+  const { groups, inputLabel } = resolveInputGroups(model, node);
   const names: string[] = [];
   const tooltips: string[] = [];
-  for (const ref of refs) {
-    const fallback = refs.length === 1 ? inferNodeExpectedInputCols(model, node) : 0;
-    for (const name of columns(ref, fallback)) {
+  for (const { ref, names: fields, intermediate } of groups) {
+    for (const name of fields) {
       names.push(name);
-      tooltips.push(ref.field || (producers.has(ref.value) && !name.startsWith(ref.value))
+      tooltips.push(ref.field || (intermediate && !name.startsWith(ref.value))
         ? ref.value + '.' + name : name);
     }
   }

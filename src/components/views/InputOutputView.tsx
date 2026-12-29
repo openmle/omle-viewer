@@ -6,10 +6,11 @@ import type { InputFeatureRow } from '../../modelFeatures.ts';
 import type { Selection } from '../../state.ts';
 
 export function InputOutputView({
-  spec, kind, features = [], selectedFeature,
+  spec, kind, internalName, features = [], selectedFeature,
 }: {
   spec: InputSpec | OutputSpec;
   kind: 'input' | 'output';
+  internalName?: string;
   features?: InputFeatureRow[];
   selectedFeature?: Selection;
 }) {
@@ -44,6 +45,15 @@ export function InputOutputView({
 
       <div ref={content} style={styles.content}>
         {spec.description && <p style={styles.desc}>{spec.description}</p>}
+
+        {internalName && internalName !== spec.name && (
+          <Section label={kind === 'input' ? 'Input Alias' : 'Output Alias'}>
+            <PropGrid>
+              <Prop k="External name" v={spec.name} />
+              <Prop k="Internal name" v={internalName} />
+            </PropGrid>
+          </Section>
+        )}
 
         <Section label="Tensor type">
           <PropGrid>

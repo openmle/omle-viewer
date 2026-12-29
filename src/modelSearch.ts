@@ -25,9 +25,10 @@ export function indexModel(model: OMLEModel): SearchItem[] {
       const path = [...(compositePath ?? []), node.name];
       visit(node.composite.nodes ?? [], path);
       const { inputs, outputs } = compositePorts(node);
-      for (const id of inputs) add({ kind: 'input', id, compositePath: path });
-      for (const { internal, external } of outputs) {
-        add({ kind: 'output', id: internal, compositePath: path }, internal === external ? '' : internal, external);
+      for (const kind of ['input', 'output'] as const) {
+        for (const { internal, external } of kind === 'input' ? inputs : outputs) {
+          add({ kind, id: internal, compositePath: path }, internal === external ? '' : internal, external);
+        }
       }
     }
   }

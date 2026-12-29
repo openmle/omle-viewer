@@ -1,7 +1,7 @@
 import { modelEntry } from './modelViewer.ts';
 import { describe, expect, it } from 'vitest';
 import { Engine, type Node, type OMLEModel, type Tree } from '@openmle/omle';
-import { capturedInput, detectorName, detectorParameters, isolationPath } from './anomalyDetection.ts';
+import { capturedInput, detectorName, detectorParameters, isolationPath, isolationTrace } from './anomalyDetection.ts';
 import { findNodeAtPath, getBodyType, getIcon } from './components/graph/layout.ts';
 
 const tree: Tree = {
@@ -41,8 +41,10 @@ describe('Anomaly detection', () => {
     const step = steps[0];
     const left = isolationPath(tree, model, capturedInput(node, step, 0)!);
     const right = isolationPath(tree, model, capturedInput(node, step, 1)!);
-    expect(left).toEqual({ path: new Set([0, 1]), length: 1 });
-    expect(right).toEqual({ path: new Set([0, 2]), length: 2.5 });
+    expect(left).toEqual({ path: new Set([0, 1]), length: 1, leaf: 1,
+      splits: [{ nodeIndex: 0, feature: 0, value: 3, threshold: 3, left: true }] });
+    expect(right).toEqual({ path: new Set([0, 2]), length: 2.5, leaf: 2,
+      splits: [{ nodeIndex: 0, feature: 0, value: 4, threshold: 3, left: false }] });
     expect(step.outputs.prediction.data).toEqual([-1, 1]);
     expect(step.outputs.anomaly_score.data).toEqual([left, right].map(p => -(2 ** -p!.length)));
   });
@@ -65,6 +67,56 @@ describe('Anomaly detection', () => {
     expect(isolationPath({ ...tree, children_index: [0, 1] }, model, [1])).toBeNull();
     expect(isolationPath(tree, {}, [1])).toBeNull();
     expect(isolationPath({ ...tree, split_op: ['IN_SET'] }, model, [1])).toBeNull();
+  });
+
+  it('normalizes all trees including those beyond the 64 visible bars', () => {
+    const other = { ...tree, children_index: [2, 1] };
+    const detector: Node = {
+      ...node, outputs: [...node.outputs!, { name: 'decision_value', role: 'TRANSFORMED_VALUE' }],
+      anomaly_detection: {
+        isolation_forest: { trees: [...Array(64).fill(tree), other], max_samples: 128, offset: { double_value: -0.9 } },
+      },
+    };
+    const { steps } = new Engine({ ...model, nodes: [detector], outputs: detector.outputs }).runWithSteps({
+      X: { type: { dtype: 'FLOAT64', shape: [2, 1] }, float64_data: [3, 4] },
+    });
+    const step = steps[0];
+    for (const row of [0, 1]) {
+      const trace = isolationTrace(detector, model, step, row)!;
+      expect(trace.paths).toHaveLength(65);
+      expect(trace.paths[64]!.leaf).toBe(row === 0 ? 2 : 1);
+      expect(trace.summary!.total).toBe(row === 0 ? 66.5 : 161);
+      expect(trace.summary!.maxSamples).toBe(128);
+      expect(trace.summary!.reference).toBeCloseTo(8.85843, 5);
+      expect(trace.summary!.mean).toBe(row === 0 ? (64 + 2.5) / 65 : (64 * 2.5 + 1) / 65);
+      expect(trace.summary!.score).toBe(step.outputs.anomaly_score.data![row]);
+      expect(trace.summary!.decision).toBe(step.outputs.decision_value.data![row]);
+      expect(trace.summary!.decision < 0 ? -1 : 1).toBe(step.outputs.prediction.data![row]);
+    }
+  });
+
+  it('uses the threshold when the forest has no offset and preserves a zero decision', () => {
+    const step = new Engine(model).runWithSteps({
+      X: { type: { dtype: 'FLOAT64', shape: [1, 1] }, float64_data: [3] },
+    }).steps[0];
+    const detector = { ...node, anomaly_detection: {
+      threshold: { double_value: -0.5 }, isolation_forest: { trees: [tree], max_samples: 2 },
+    } };
+    expect(isolationTrace(detector, model, step, 0)?.summary)
+      .toEqual({ total: 1, mean: 1, maxSamples: 2, reference: 1, score: -0.5, offset: -0.5, decision: 0 });
+  });
+
+  it('never calculates a forest score from partial paths, missing inputs or invalid sample counts', () => {
+    const step = new Engine(model).runWithSteps({
+      X: { type: { dtype: 'FLOAT64', shape: [1, 1] }, float64_data: [3] },
+    }).steps[0];
+    expect(isolationTrace(node, model, step, 1)).toBeNull();
+    const forest = (trees: Tree[], max_samples: number) =>
+      ({ ...node, anomaly_detection: { isolation_forest: { trees, max_samples } } });
+    const trace = isolationTrace(forest([tree, { ...tree, leaf_value: undefined }], 2), model, step, 0);
+    expect(trace?.paths.map(p => p?.length)).toEqual([1, undefined]);
+    expect(trace?.summary).toBeNull();
+    expect(isolationTrace(forest([tree], 1), model, step, 0)?.summary).toBeNull();
   });
 
   it('exposes only available parameters for each detector variant', () => {

@@ -15,6 +15,9 @@ export function shortcutsFor(platform: string) {
   const primary = /^(Mac|iPhone|iPad|iPod)/i.test(platform) ? '⌘' : 'Ctrl+';
   return {
     search: shortcut('Search model', primary + 'K', 'Control+k Meta+k'),
+    sidebar: shortcut('Toggle outline', 'Shift+L', 'Shift+l'),
+    bottom: shortcut('Toggle bottom panel', 'Shift+B', 'Shift+b'),
+    inspector: shortcut('Toggle inspector', 'Shift+I', 'Shift+i'),
     maximize: shortcut('Maximize canvas', 'Shift+F', 'Shift+f'),
     restore: shortcut('Restore panels', 'Shift+F', 'Shift+f'),
     zoomIn: shortcut('Zoom in', '+', 'Plus ='),
@@ -25,6 +28,8 @@ export function shortcutsFor(platform: string) {
     clear: shortcut('Clear selection', 'Esc', 'Escape'),
     play: shortcut('Play', 'Space'),
     pause: shortcut('Pause', 'Space'),
+    results: shortcut('Toggle step results when the inspector is hidden', 'R', 'r'),
+    stepOut: shortcut('Step out', '↑', 'ArrowUp'),
     previous: shortcut('Previous step', '←', 'ArrowLeft'),
     next: shortcut('Next step', '→', 'ArrowRight'),
     help: shortcut('Keyboard shortcuts', '?'),

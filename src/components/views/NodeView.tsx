@@ -1,10 +1,12 @@
+import { captureLabel } from '../../debugTrace.ts';
 import { formatNumber } from '../shared/formatNumber.ts';
-import { modelEntry } from '../../modelViewer.ts';
+import { formatExpr } from '../shared/formatExpr.ts';
+import { isTransformation, modelEntry } from '../../modelViewer.ts';
 import { detectorName } from '../../anomalyDetection.ts';
 import { isAssociationRules, readRules } from '../../associationRules.ts';
 import { FONT } from '../typography.ts';
 import React, { useMemo, useState } from 'react';
-import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection, Expression } from '@openmle/omle';
+import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection } from '@openmle/omle';
 import { scalarToNumber, tensorToData } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
 import { tvTensor } from '../shared/tensorValue.ts';
@@ -13,10 +15,8 @@ import { JsonView } from '../shared/JsonView.tsx';
 import { CopyButton } from '../shared/CopyButton.tsx';
 import { prettyJson, tensorValuesJson } from '../../copyJson.ts';
 import { TreeEnsembleIconHtml, NeuralNetworkIconHtml } from '../shared/OMLEIcon.tsx';
-import { TreeEnsembleView } from '../graph/explain/TreeEnsembleView.tsx';
-import { LinearView } from '../graph/explain/LinearView.tsx';
-import { NaiveBayesView } from '../graph/explain/NaiveBayesView.tsx';
-import { ClusteringView } from '../graph/explain/ClusteringView.tsx';
+import { NodeExplanation } from '../graph/explain/NodeExplanation.tsx';
+import './CompositeSteps.css';
 import { resolveScopedSteps } from '../graph/scopedSteps.ts';
 
 export function NodeView({ node }: { node: Node }) {
@@ -30,8 +30,10 @@ export function NodeView({ node }: { node: Node }) {
   const bodyType = getBodyType(node);
   const view = state.navHistory[state.navCursor]?.view;
   const viewer = modelEntry(node, selection?.compositePath);
-  const viewingNode = view && 'nodeName' in view && view.nodeName === node.name &&
-    view.compositePath.join('\0') === (selection?.compositePath ?? []).join('\0');
+  const viewingNode = viewer?.view.kind === 'composite'
+    ? view?.kind === 'composite' && view.compositePath.join('\0') === viewer.view.compositePath.join('\0')
+    : view && 'nodeName' in view && view.nodeName === node.name &&
+      view.compositePath.join('\0') === (selection?.compositePath ?? []).join('\0');
 
   const titleBlock = (
     <div style={styles.titleRow}>
@@ -59,7 +61,7 @@ export function NodeView({ node }: { node: Node }) {
 
   // Open the Execution tab when the selected node changes or gains step data
   // (a run just finished); leave it when the data goes away (steps closed).
-  const stepKey = `${node.name}|${step ? 1 : 0}`;
+  const stepKey = JSON.stringify([selection?.compositePath, node.name, !!step]);
   const [prevStepKey, setPrevStepKey] = useState(stepKey);
   if (prevStepKey !== stepKey) {
     setPrevStepKey(stepKey);
@@ -73,7 +75,8 @@ export function NodeView({ node }: { node: Node }) {
       {titleBlock}
       {viewer && !viewingNode && (
         <button className="model-open" onClick={() => dispatch({ type: 'NAV_PUSH', entry: viewer })}>
-          View model →
+          {viewer.view.kind === 'composite' ? 'View graph' :
+            isTransformation(viewer.view.kind) ? 'View transformation' : 'View model'} →
         </button>
       )}
       <TabBar tabs={[...tabs]} active={tab} onChange={t => setTab(t as Tab)} />
@@ -85,8 +88,8 @@ export function NodeView({ node }: { node: Node }) {
       )}
 
       {tab === 'execution' && step && (
-        <div style={styles.content}>
-          <ExecutionTab step={step} node={node} />
+        <div key={stepKey} style={styles.content}>
+          <ExecutionDetails step={step} node={node} scope={selection?.compositePath} />
         </div>
       )}
 
@@ -206,7 +209,36 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
 
 // ── Execution tab ─────────────────────────────────────────────────────────────
 
-function ExecutionTab({ step, node }: { step: StepSnapshot; node: Node }) {
+function CompositeSteps({ step, scope }: { step: StepSnapshot; scope: string[] }) {
+  const { dispatch } = useApp();
+  const children = step.children ?? [];
+  const path = [...scope, step.nodeName];
+  return (
+    <SectionCard label={children.length ? 'Child steps · ' + children.length : 'Child steps'}>
+      {children.length === 0 ? <span className="child-empty">No child steps were recorded.</span> :
+        <ol className="child-steps">
+          {children.map((child, index) => (
+            <li key={child.nodeId}>
+              <button type="button" title={'Inspect step ' + (index + 1) + ' · ' + child.nodeName}
+                onClick={() => dispatch({ type: 'SET_INFERENCE_STEP_IDX', path, idx: index })}>
+                <span>{index + 1}</span>
+                <span className="child-name">
+                  {child.nodeName.split(/([_-])/).map((part, i) => i % 2
+                    ? <React.Fragment key={i}>{part}<wbr /></React.Fragment> : part)}
+                  {!!child.children?.length && <small> · {child.children.length} nested</small>}
+                  {child.warnings.length > 0 && <small className="child-warnings"> ⚠ {child.warnings.length}</small>}
+                </span>
+                <span>{formatDuration(child.durationMs)}</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </li>
+          ))}
+        </ol>}
+    </SectionCard>
+  );
+}
+
+export function ExecutionDetails({ step, node, scope }: { step: StepSnapshot; node: Node; scope?: string[] }) {
   const inputEntries  = Object.entries(step.inputs);
   const outputEntries = Object.entries(step.outputs);
 
@@ -219,6 +251,8 @@ function ExecutionTab({ step, node }: { step: StepSnapshot; node: Node }) {
           <span style={styles.warnBadge}>⚠ {step.warnings.length} warning{step.warnings.length > 1 ? 's' : ''}</span>
         )}
       </div>
+
+      {node.composite && <CompositeSteps step={step} scope={scope ?? []} />}
 
       {/* Input values */}
       {inputEntries.length > 0 && (
@@ -247,15 +281,9 @@ function ExecutionTab({ step, node }: { step: StepSnapshot; node: Node }) {
         </SectionCard>
       )}
 
-      {/* Structured explain */}
-      {step.explain && (
-        <SectionCard label="Explanation" noPad>
-          {step.explain.type === 'tree_ensemble' && <TreeEnsembleView node={node} explain={step.explain} />}
-          {step.explain.type === 'linear'        && <LinearView       explain={step.explain} />}
-          {step.explain.type === 'naive_bayes'   && <NaiveBayesView   explain={step.explain} />}
-          {step.explain.type === 'clustering'    && <ClusteringView   explain={step.explain} />}
-        </SectionCard>
-      )}
+      <SectionCard label="Explanation" noPad>
+        <NodeExplanation key={step.nodeId} node={node} step={step} scope={scope} />
+      </SectionCard>
     </>
   );
 }
@@ -266,6 +294,7 @@ function TensorValue({ name, tensor, role }: { name: string; tensor: SerializedT
   const { data, dtype, shape } = tensor;
   const nameColor = role === 'output' ? 'var(--t-ok)' : 'var(--t-text3)';
   const nulled = data === null;
+  const capture = captureLabel(tensor);
 
   const shapeStr = shape.length === 0 ? 'scalar'
     : `[${shape.map(d => d <= 0 ? 'N' : d).join(' × ')}]`;
@@ -276,6 +305,7 @@ function TensorValue({ name, tensor, role }: { name: string; tensor: SerializedT
         <span style={{ ...styles.tvName, color: nameColor }}>{name}</span>
         <span style={styles.tvMeta}>{dtype} · {shapeStr}</span>
       </div>
+      {capture && <div className="capture-note">{capture}</div>}
       {nulled ? (
         <span style={styles.tvNull}>null — not produced</span>
       ) : (
@@ -713,55 +743,6 @@ function tensorShape(t: import('@openmle/omle').Tensor | import('@openmle/omle')
   const dtype = t.type?.dtype?.replace('DATA_TYPE_UNSPECIFIED', '') ?? '';
   const dims = shape.map((d: number) => d <= 0 ? 'N' : String(d)).join('×');
   return dims ? `${dtype}[${dims}]` : dtype || '…';
-}
-
-function formatExpr(expr: Expression): string {
-  if (expr.literal != null) {
-    const s = expr.literal;
-    if (s.double_value !== undefined) return String(s.double_value);
-    if (s.float_value !== undefined) return String(s.float_value);
-    if (s.int_value !== undefined) return String(s.int_value);
-    if (s.bool_value !== undefined) return String(s.bool_value);
-    if (s.string_value !== undefined) return `"${s.string_value}"`;
-    return '?';
-  }
-  if (expr.ref != null) {
-    const name = expr.ref.value ?? '?';
-    return expr.ref.field ? `${name}.${expr.ref.field}` : name;
-  }
-  if (expr.apply != null) {
-    const fn = expr.apply.function ?? '';
-    const baseName = fn.split('.').pop()?.toLowerCase() ?? fn;
-    const args = expr.apply.arguments ?? [];
-    const fmtArgs = args.map(formatExpr);
-    if (args.length === 2) {
-      const [a, b] = fmtArgs;
-      switch (baseName) {
-        case 'add': case 'plus':                    return `(${a} + ${b})`;
-        case 'subtract': case 'sub': case 'minus':  return `(${a} - ${b})`;
-        case 'multiply': case 'mul':                return `(${a} * ${b})`;
-        case 'divide': case 'div':                  return `(${a} / ${b})`;
-        case 'pow': case 'power':                   return `(${a} ** ${b})`;
-        case 'mod':                                 return `(${a} % ${b})`;
-        case 'and':                                 return `(${a} && ${b})`;
-        case 'or':                                  return `(${a} || ${b})`;
-        case 'lt': case 'less_than':                return `(${a} < ${b})`;
-        case 'le': case 'less_or_equal':            return `(${a} <= ${b})`;
-        case 'gt': case 'greater_than':             return `(${a} > ${b})`;
-        case 'ge': case 'greater_or_equal':         return `(${a} >= ${b})`;
-        case 'eq': case 'equal':                    return `(${a} == ${b})`;
-        case 'ne': case 'not_equal':                return `(${a} != ${b})`;
-      }
-    }
-    if (args.length === 1) {
-      const [a] = fmtArgs;
-      if (baseName === 'neg' || baseName === 'negate') return `(-${a})`;
-      if (baseName === 'not')  return `(!${a})`;
-      if (baseName === 'abs')  return `|${a}|`;
-    }
-    return `${baseName}(${fmtArgs.join(', ')})`;
-  }
-  return '?';
 }
 
 function attrValue(attr: import('@openmle/omle').Attribute): string {

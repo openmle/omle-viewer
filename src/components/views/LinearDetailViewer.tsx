@@ -1,3 +1,4 @@
+import { TraceSlot } from '../graph/AnalysisPanel.tsx';
 import { CoefficientChart } from './charts/RankCharts.tsx';
 import { ModelHeader } from './ModelHeader.tsx';
 import { formatNumber as fmt } from '../shared/formatNumber.ts';
@@ -27,6 +28,7 @@ function featureLabel(name: string) {
 }
 
 export function LinearDetailViewer({ kind = 'linear', linear, featureNames = [], featureTooltips, inputLabel }: Props) {
+  const trace = React.useContext(TraceSlot);
   const { state } = useApp();
   const { model } = state;
 
@@ -105,7 +107,8 @@ export function LinearDetailViewer({ kind = 'linear', linear, featureNames = [],
                 return (
                   <tr key={fi} style={{ background: fi % 2 === 1 ? 'var(--t-hover)' : 'transparent' }}>
                     <td style={{ ...s.td, ...s.colFeature, color: contrib ? 'var(--t-text)' : 'var(--t-text2)' }} title={tip}>
-                      {featureLabel(name)}
+                      {trace ? <button className="trace-slot" title={'Trace input feature · ' + tip}
+                        onClick={() => trace(fi)}>{featureLabel(name)}</button> : featureLabel(name)}
                     </td>
                     {coeffs.map((c, ci) => (
                       <td key={ci} style={{ ...s.td, ...s.colCoef, color: c >= 0 ? 'var(--t-edge-in)' : 'var(--t-err)' }}>

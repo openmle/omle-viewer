@@ -1,11 +1,13 @@
+import { resolveScopedSteps } from './components/graph/scopedSteps.ts';
 import type { ModelView } from './modelViewer.ts';
 // App state — loaded model, selection, validation results, execution logs.
 
+import { captureLimits } from './debugTrace.ts';
 import { sampleJson } from './inferenceForm.ts';
-import { defaultLayout, panelSize, type BottomTab, type LayoutPreference } from './layoutPreference.ts';
+import { defaultLayout, panelSize, type BottomTab, type LayoutPreference, type Panel } from './layoutPreference.ts';
 import { loadLogs, validationLogs, verificationLogs } from './checkLogs.ts';
 import type { CaseResult } from './runtimeVerification.ts';
-import type { OMLEModel, StepSnapshot } from '@openmle/omle';
+import type { Node, OMLEModel, StepSnapshot } from '@openmle/omle';
 import type { ValidationResult } from '@openmle/omle';
 
 // ── Drill-down navigation ─────────────────────────────────────────────────────
@@ -75,11 +77,15 @@ export interface AppState extends LayoutPreference {
   validation: ValidationResult | null;
   logs: LogEntry[];
   verificationDebug: { index: number; json: string } | null;
+  captureLimit: number;
+  inferenceError: string | null;
   inferenceInputJson: string;
   inferenceOutputJson: string | null;
   isRunningInference: boolean;
   inferenceSteps: StepSnapshot[] | null;
-  inferenceStepIdx: number;   // -1 = no active step
+  debugSelection: { node: Node; row: number; treeIndex: number } | null;
+  inferenceStepIdx: number;   // Local to the current graph, -1 = no active step
+  collapsedComposites: ReadonlySet<string>;
   navHistory: NavEntry[];
   navCursor: number;
 }
@@ -99,15 +105,21 @@ export type Action =
   | { type: 'ADD_LOG'; entry: LogMessage }
   | { type: 'CLEAR_LOGS' }
   | { type: 'REPLACE_DEBUG_INPUT'; json: string; verificationIndex?: number }
+  | { type: 'SET_CAPTURE_LIMIT'; limit: number }
+  | { type: 'INFERENCE_ERROR'; message: string }
   | { type: 'SET_INFERENCE_INPUT'; json: string }
   | { type: 'SET_INFERENCE_OUTPUT'; json: string | null }
   | { type: 'SET_RUNNING_INFERENCE'; running: boolean }
   | { type: 'SET_INFERENCE_STEPS'; steps: StepSnapshot[] | null }
-  | { type: 'SET_INFERENCE_STEP_IDX'; idx: number }
+  | { type: 'SELECT_DEBUG_ROW'; selection: NonNullable<AppState['debugSelection']> }
+  | { type: 'SET_INFERENCE_STEP_IDX'; idx: number; path?: string[] }
+  | { type: 'TOGGLE_COMPOSITE_STEPS'; path: string[]; idx: number }
+  | { type: 'STEP_OUT' }
   | { type: 'NAV_PUSH'; entry: NavEntry }
   | { type: 'NAV_BACK' }
   | { type: 'NAV_FORWARD' }
   | { type: 'NAV_GOTO'; cursor: number }
+  | { type: 'SET_PANEL_VISIBLE'; panel: Panel; visible: boolean }
   | { type: 'RESIZE_SIDEBAR'; width: number }
   | { type: 'SET_BOTTOM_TAB'; tab: BottomTab }
   | { type: 'RESIZE_INSPECTOR'; width: number }
@@ -124,6 +136,75 @@ function appendLogs(logs: LogEntry[], messages: LogMessage[]) {
 // A case or issue index only identifies a target within the current model.
 function archiveLogs(logs: LogEntry[]) {
   return logs.map(entry => entry.target ? { ...entry, target: undefined } : entry);
+}
+
+const emptyTrace = {
+  inferenceError: null, inferenceOutputJson: null, inferenceSteps: null, inferenceStepIdx: -1, debugSelection: null,
+};
+
+function graphPath(view: DrillView) {
+  return view.kind === 'top_graph' ? [] : view.compositePath;
+}
+
+function graphHistory(state: AppState, path: string[]): NavEntry[] {
+  const history = [state.navHistory[0]];
+  path.forEach((label, i) => history.push({
+    label, view: { kind: 'composite', compositePath: path.slice(0, i + 1) },
+  }));
+  return history;
+}
+
+function selectStep(state: AppState, path: string[], index: number, step: StepSnapshot) {
+  // View, breadcrumbs and child result links can open a collapsed group.
+  // Reveal the selected step without changing any sibling groups.
+  let collapsedComposites = state.collapsedComposites;
+  if (path.length && collapsedComposites.size) {
+    const ancestors = path.map((_, i) => JSON.stringify(path.slice(0, i + 1)));
+    if (ancestors.some(key => collapsedComposites.has(key))) {
+      const next = new Set(collapsedComposites);
+      for (const key of ancestors) next.delete(key);
+      collapsedComposites = next;
+    }
+  }
+  return reducer({ ...state, collapsedComposites, inferenceStepIdx: index }, {
+    type: 'SET_STEP_SELECTION',
+    selection: { kind: 'node', id: step.nodeName, ...(path.length ? { compositePath: path } : {}) },
+  });
+}
+
+// Navigate and update the inspector together, so an index is never applied
+// to the wrong graph. Ordinary jumps within a graph retain forward history.
+function showStep(state: AppState, path: string[], index: number): AppState {
+  const step = resolveScopedSteps(state.inferenceSteps, path)?.[index];
+  if (!step) return state;
+  const current = graphPath(state.navHistory[state.navCursor].view);
+  const next = current.join('\0') === path.join('\0') ? state :
+    { ...state, navHistory: graphHistory(state, path), navCursor: path.length };
+  return selectStep(next, path, index, step);
+}
+
+// A cursor is local to one graph. Opening a graph starts at its first child.
+// On ascent resume at the enclosing step, even across several breadcrumbs.
+function navigate(state: AppState, navHistory: NavEntry[], navCursor: number) {
+  const from = graphPath(state.navHistory[state.navCursor].view);
+  const view = navHistory[navCursor].view;
+  const path = graphPath(view);
+  const next = { ...state, navHistory, navCursor };
+  if (from.join('\0') === path.join('\0')) return next;
+
+  const parent = from.length > path.length && path.every((name, i) => name === from[i])
+    ? from[path.length] : undefined;
+  const steps = resolveScopedSteps(state.inferenceSteps, path);
+  if (steps?.length) {
+    const index = parent == null ? 0 : steps.findIndex(s => s.nodeName === parent);
+    if (steps[index]) return selectStep(next, path, index, steps[index]);
+  }
+  if (parent != null) {
+    return reducer({ ...next, inferenceStepIdx: steps?.length ? 0 : -1 }, {
+      type: 'SET_SELECTION', selection: { kind: 'node', id: parent, ...(path.length ? { compositePath: path } : {}) },
+    });
+  }
+  return { ...next, inferenceStepIdx: -1 };
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -144,9 +225,8 @@ export function reducer(state: AppState, action: Action): AppState {
         selectionFollowsStep: false,
         verificationDebug: null,
         inferenceInputJson: action.model.sample_inputs?.cases?.length ? sampleJson(action.model, 0) : '{}',
-        inferenceOutputJson: null,
-        inferenceSteps: null,
-        inferenceStepIdx: -1,
+        ...emptyTrace,
+        collapsedComposites: new Set(),
         navHistory: [{ view: { kind: 'top_graph' }, label: 'Top Graph' }],
         navCursor: 0,
       };
@@ -167,7 +247,10 @@ export function reducer(state: AppState, action: Action): AppState {
         logs: archiveLogs(state.logs),
         verificationDebug: null,
         inferenceInputJson: '{}',
-        inferenceOutputJson: null,
+        ...emptyTrace,
+        collapsedComposites: new Set(),
+        navHistory: [{ view: { kind: 'top_graph' }, label: 'Top Graph' }],
+        navCursor: 0,
       };
 
     case 'LOCATE': {
@@ -176,12 +259,10 @@ export function reducer(state: AppState, action: Action): AppState {
       const current = state.navHistory[state.navCursor].view;
       if (current.kind === 'top_graph' && !path.length) return selected;
       if (current.kind === 'composite' && current.compositePath.join('\0') === path.join('\0')) return selected;
-      // Rebuild the breadcrumbs through each enclosing composite.
-      const navHistory = [state.navHistory[0]];
-      path.forEach((label, i) => navHistory.push({
-        label, view: { kind: 'composite', compositePath: path.slice(0, i + 1) },
-      }));
-      return { ...selected, navHistory, navCursor: path.length };
+      const steps = resolveScopedSteps(state.inferenceSteps, path);
+      const index = action.selection.kind === 'node' ? steps?.findIndex(s => s.nodeName === action.selection.id) : 0;
+      return { ...selected, navHistory: graphHistory(state, path), navCursor: path.length,
+        inferenceStepIdx: steps?.length ? Math.max(0, index ?? 0) : -1 };
     }
 
     case 'SET_SELECTION': {
@@ -236,39 +317,84 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'REPLACE_DEBUG_INPUT':
       return {
         ...state,
+        panels: state.panels.bottom ? state.panels : { ...state.panels, bottom: true },
         bottomTab: 'debug',
         verificationDebug: action.verificationIndex === undefined ? null : { index: action.verificationIndex, json: action.json },
         inferenceInputJson: action.json,
-        inferenceOutputJson: null,
-        inferenceSteps: null,
-        inferenceStepIdx: -1,
+        ...emptyTrace,
       };
 
+    case 'SET_CAPTURE_LIMIT':
+      return { ...state, ...emptyTrace, captureLimit: action.limit };
+
+    case 'INFERENCE_ERROR':
+      return { ...state, ...emptyTrace, inferenceError: action.message };
+
     case 'SET_INFERENCE_INPUT':
-      return { ...state, inferenceInputJson: action.json };
+      return { ...state, ...emptyTrace, inferenceInputJson: action.json };
 
     case 'SET_INFERENCE_OUTPUT':
       return { ...state, inferenceOutputJson: action.json };
 
     case 'SET_RUNNING_INFERENCE':
-      return { ...state, isRunningInference: action.running };
+      return { ...state, ...(action.running ? emptyTrace : {}), isRunningInference: action.running };
 
-    case 'SET_INFERENCE_STEPS':
-      return { ...state, inferenceSteps: action.steps, inferenceStepIdx: action.steps ? 0 : -1 };
+    case 'SELECT_DEBUG_ROW':
+      return { ...state, debugSelection: action.selection };
+    case 'SET_INFERENCE_STEPS': {
+      const next = { ...state, debugSelection: null, inferenceSteps: action.steps, inferenceStepIdx: -1 };
+      if (!action.steps?.length) return next;
+      const view = state.navHistory[state.navCursor].view;
+      if ('nodeName' in view) {
+        const steps = resolveScopedSteps(action.steps, view.compositePath);
+        const index = steps?.findIndex(s => s.nodeName === view.nodeName) ?? -1;
+        return showStep(next, view.compositePath, Math.max(0, index));
+      }
+      return showStep(next, [], 0);
+    }
+
+    case 'TOGGLE_COMPOSITE_STEPS': {
+      const step = resolveScopedSteps(state.inferenceSteps, action.path)?.[action.idx];
+      if (!step?.children?.length) return state;
+      const group = [...action.path, step.nodeName];
+      const key = JSON.stringify(group);
+      const collapsedComposites = new Set(state.collapsedComposites);
+      const next = { ...state, collapsedComposites };
+      if (collapsedComposites.delete(key)) return next;
+      collapsedComposites.add(key);
+      // Only move the cursor if the group would hide the active step.
+      const current = graphPath(state.navHistory[state.navCursor].view);
+      return group.every((name, i) => current[i] === name)
+        ? showStep(next, action.path, action.idx) : next;
+    }
 
     case 'SET_INFERENCE_STEP_IDX':
-      return { ...state, inferenceStepIdx: action.idx };
+      return showStep(state, action.path ?? graphPath(state.navHistory[state.navCursor].view), action.idx);
+
+    case 'STEP_OUT': {
+      const view = state.navHistory[state.navCursor].view;
+      if (view.kind !== 'composite' || !view.compositePath.length) return state;
+      const path = view.compositePath.slice(0, -1);
+      const cursor = state.navHistory.findIndex((entry, i) => i < state.navCursor &&
+        (entry.view.kind === 'composite' || entry.view.kind === 'top_graph') &&
+        graphPath(entry.view).join('\0') === path.join('\0'));
+      return cursor < 0 ? navigate(state, graphHistory(state, path), path.length)
+        : navigate(state, state.navHistory, cursor);
+    }
 
     case 'NAV_PUSH': {
       const history = state.navHistory.slice(0, state.navCursor + 1);
-      return { ...state, navHistory: [...history, action.entry], navCursor: history.length };
+      return navigate(state, [...history, action.entry], history.length);
     }
     case 'NAV_BACK':
-      return { ...state, navCursor: Math.max(0, state.navCursor - 1) };
+      return navigate(state, state.navHistory, Math.max(0, state.navCursor - 1));
     case 'NAV_FORWARD':
-      return { ...state, navCursor: Math.min(state.navHistory.length - 1, state.navCursor + 1) };
+      return navigate(state, state.navHistory, Math.min(state.navHistory.length - 1, state.navCursor + 1));
     case 'NAV_GOTO':
-      return { ...state, navCursor: Math.max(0, Math.min(state.navHistory.length - 1, action.cursor)) };
+      return navigate(state, state.navHistory, Math.max(0, Math.min(state.navHistory.length - 1, action.cursor)));
+
+    case 'SET_PANEL_VISIBLE':
+      return { ...state, panels: { ...state.panels, [action.panel]: action.visible } };
 
     case 'SET_BOTTOM_TAB':
       return { ...state, bottomTab: action.tab };
@@ -300,10 +426,10 @@ export const initialState: AppState = {
   logs: [],
   verificationDebug: null,
   inferenceInputJson: '{}',
-  inferenceOutputJson: null,
+  ...emptyTrace,
+  collapsedComposites: new Set(),
+  captureLimit: captureLimits[1] ?? captureLimits[0],
   isRunningInference: false,
-  inferenceSteps: null,
-  inferenceStepIdx: -1,
   navHistory: [{ view: { kind: 'top_graph' }, label: 'Top Graph' }],
   navCursor: 0,
   ...defaultLayout,

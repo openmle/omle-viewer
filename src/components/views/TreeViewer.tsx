@@ -1,3 +1,4 @@
+import { TraceSlot } from '../graph/AnalysisPanel.tsx';
 import { SplitChart } from './charts/RankCharts.tsx';
 import { splitCondition, splitFeature } from '../shared/treeSplit.ts';
 import { ModelHeader } from './ModelHeader.tsx';
@@ -245,6 +246,8 @@ interface TreeArrays {
 }
 
 function TreeNode({ n, tree, arrays, featureNames, onPath, onDrill }: { onDrill?: () => void; n: LayoutNode; tree: Tree; arrays: TreeArrays; featureNames: string[]; onPath: boolean }) {
+  const trace = React.useContext(TraceSlot);
+  const feature = tree.split_feature?.[n.idx];
   const x = n.x - NODE_W / 2;
   const y = n.y;
 
@@ -273,6 +276,17 @@ function TreeNode({ n, tree, arrays, featureNames, onPath, onDrill }: { onDrill?
         fill={n.isLeaf ? 'var(--t-tree-leaf)' : 'var(--t-tree-node)'} fontSize={11} fontFamily="monospace">
         {first}
       </text>
+      {trace && !n.isLeaf && feature != null && feature >= 0 && (
+        <g className="trace-split" role="button" tabIndex={0} aria-label={'Trace input feature ' + line1}
+          style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); trace(feature); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); trace(feature); }
+          }}>
+          <title>Trace input feature · {line1}</title>
+          <rect x={x} y={y} width={NODE_W} height={21} fill="transparent" />
+        </g>
+      )}
       {line2 && (
         <text x={n.x} y={y + 31} textAnchor="middle"
           fill="var(--t-text4)" fontSize={9} fontFamily="monospace">

@@ -8,6 +8,57 @@ import { tvFloats } from './components/shared/tensorValue.ts';
 
 describe('model navigation', () => {
   const examples: Record<ViewerKind, Partial<Node>> = {
+    Normalizer: { op: 'Normalizer', domain: 'omle.feature' },
+    PowerTransformer: { op: 'PowerTransformer', domain: 'omle.feature' },
+    NormContinuous: { op: 'NormContinuous', domain: 'omle.feature' },
+    SplineTransformer: { op: 'SplineTransformer', domain: 'omle.feature' },
+    LabelEncoder: { op: 'LabelEncoder', domain: 'omle.feature' },
+    TargetEncoder: { op: 'TargetEncoder', domain: 'omle.feature' },
+    LabelBinarizer: { op: 'LabelBinarizer', domain: 'omle.feature' },
+    MultiLabelBinarizer: { op: 'MultiLabelBinarizer', domain: 'omle.feature' },
+    FeatureHasher: { op: 'FeatureHasher', domain: 'omle.feature' },
+    FastICA: { op: 'FastICA', domain: 'omle.feature' },
+    FactorAnalysis: { op: 'FactorAnalysis', domain: 'omle.feature' },
+    KernelPCA: { op: 'KernelPCA', domain: 'omle.feature' },
+    SparsePCA: { op: 'SparsePCA', domain: 'omle.feature' },
+    NMF: { op: 'NMF', domain: 'omle.feature' },
+    LatentDirichletAllocation: { op: 'LatentDirichletAllocation', domain: 'omle.feature' },
+    MissingIndicator: { op: 'MissingIndicator', domain: 'omle.feature' },
+    KNNImputer: { op: 'KNNImputer', domain: 'omle.feature' },
+    Tokenizer: { op: 'Tokenizer', domain: 'omle.text' },
+    RegexTokenizer: { op: 'RegexTokenizer', domain: 'omle.text' },
+    NGram: { op: 'NGram', domain: 'omle.text' },
+    StopWordsRemover: { op: 'StopWordsRemover', domain: 'omle.text' },
+    HashingVectorizer: { op: 'HashingVectorizer', domain: 'omle.text' },
+    Word2Vec: { op: 'Word2Vec', domain: 'omle.text' },
+    WeightedSum: { op: 'WeightedSum', domain: 'omle.core' },
+    WeightedAverage: { op: 'WeightedAverage', domain: 'omle.core' },
+    WeightedMedian: { op: 'WeightedMedian', domain: 'omle.core' },
+    MajorityVote: { op: 'MajorityVote', domain: 'omle.core' },
+    WeightedMajorityVote: { op: 'WeightedMajorityVote', domain: 'omle.core' },
+    SAMMEVote: { op: 'SAMMEVote', domain: 'omle.core' },
+    SoftVote: { op: 'SoftVote', domain: 'omle.core' },
+    StandardScaler: { op: 'StandardScaler', domain: 'omle.feature' },
+    MinMaxScaler: { op: 'MinMaxScaler', domain: 'omle.feature' },
+    MaxAbsScaler: { op: 'MaxAbsScaler', domain: 'omle.feature' },
+    RobustScaler: { op: 'RobustScaler', domain: 'omle.feature' },
+    QuantileTransformer: { op: 'QuantileTransformer', domain: 'omle.feature' },
+    CountVectorizer: { op: 'CountVectorizer', domain: 'omle.text' },
+    TfIdfTransformer: { op: 'TfIdfTransformer', domain: 'omle.text' },
+    Bucketizer: { op: 'Bucketizer', domain: 'omle.feature' },
+    Discretizer: { op: 'Discretizer', domain: 'omle.feature' },
+    OneHotEncoder: { op: 'OneHotEncoder', domain: 'omle.feature' },
+    OrdinalEncoder: { op: 'OrdinalEncoder', domain: 'omle.feature' },
+    Cast: { op: 'Cast', domain: 'omle.core' },
+    Imputer: { op: 'Imputer', domain: 'omle.feature' },
+    MapValues: { op: 'MapValues', domain: 'omle.feature' },
+    PolynomialFeatures: { op: 'PolynomialFeatures', domain: 'omle.feature' },
+    PCA: { op: 'PCA', domain: 'omle.feature' },
+    TruncatedSVD: { op: 'TruncatedSVD', domain: 'omle.feature' },
+    projection: { op: 'Linear', linear: { coefficients: {} }, outputs: [{ name: 'z', role: 'TRANSFORMED_VALUE' }] },
+    Derive: { op: 'Derive', domain: 'omle.core' },
+    Concat: { op: 'Concat', domain: 'omle.core' },
+    TakeSlots: { op: 'TakeSlots', domain: 'omle.core' },
     tree: { tree: {} },
     tree_ensemble: { tree_ensemble: {} },
     linear: { linear: { coefficients: {} } },
@@ -30,10 +81,28 @@ describe('model navigation', () => {
       expect(entry?.label).toContain(viewerTitles[kind]);
     });
   }
-  it('leaves transforms, custom operators and composites on the graph', () => {
-    expect(modelEntry({ name: 'x', op: 'Cast' })).toBeNull();
+  it('opens a composite graph from its parent scope without changing the parent path', () => {
+    const parent = ['pipeline'];
+    const node = { name: 'prep', composite: { nodes: [{ name: 'scale' }] } };
+    expect(modelEntry(node)?.view).toEqual({ kind: 'composite', compositePath: ['prep'] });
+    expect(modelEntry(node, parent)?.view).toEqual({ kind: 'composite', compositePath: ['pipeline', 'prep'] });
+    expect(parent).toEqual(['pipeline']);
+  });
+
+  it('opens the nested graph even when the composite shares a model operator name', () => {
+    expect(modelEntry({ name: 'x', op: 'AssociationRules', composite: {} })?.view.kind).toBe('composite');
+  });
+
+  it('leaves unsupported transforms and custom operators on the graph', () => {
+    expect(modelEntry({ name: 'x', op: 'Concat', domain: 'custom' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'OneHotEncoder', domain: 'omle.core' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'Split' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'Identity' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'Bucketizer', domain: 'custom' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'CountVectorizer', domain: 'omle.feature' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'TfIdfTransformer', domain: 'custom' })).toBeNull();
+    expect(modelEntry({ name: 'x', op: 'QuantileTransformer', domain: 'omle.text' })).toBeNull();
     expect(modelEntry({ name: 'x', op: 'KNN', domain: 'custom' })).toBeNull();
-    expect(modelEntry({ name: 'x', op: 'AssociationRules', composite: {} })).toBeNull();
   });
 });
 

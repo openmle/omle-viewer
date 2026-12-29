@@ -1,5 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import type { ModelView } from '../modelViewer.ts';
+import { TransformationViewer } from './views/TransformationViewer.tsx';
+import { isTransformation, type ModelView } from '../modelViewer.ts';
+import type { Panel } from '../layoutPreference.ts';
 import type { Selection } from '../state.ts';
 import { ModelSearch } from './ModelSearch.tsx';
 import { ignoreShortcut, shortcuts } from './shortcuts.ts';
@@ -8,6 +10,7 @@ import { resolveFeatureContext } from './featureContext.ts';
 import type { OMLEModel } from '@openmle/omle';
 import { useApp } from '../App.tsx';
 import { BreadcrumbBar } from './BreadcrumbBar.tsx';
+import { TraceSlot } from './graph/AnalysisPanel.tsx';
 import { GraphCanvas } from './graph/GraphCanvas.tsx';
 import { EnsembleViewer } from './views/EnsembleViewer.tsx';
 import { TreeViewer } from './views/TreeViewer.tsx';
@@ -31,7 +34,11 @@ function ModelDetail({ model, view }: { model: OMLEModel; view: ModelView }) {
   const node = scope?.nodes?.find(n => n.name === nodeName);
   if (!node) return <ErrorView msg={`Node "${nodeName}" not found`} />;
 
-  const ctx = resolveFeatureContext({ ...model, nodes: scope?.nodes }, node);
+  const scopedModel = { ...model, nodes: scope?.nodes };
+  if (isTransformation(view.kind)) {
+    return <TransformationViewer model={scopedModel} node={node} kind={view.kind} />;
+  }
+  const ctx = resolveFeatureContext(scopedModel, node);
   const features = { featureNames: ctx.names, featureTooltips: ctx.tooltips, inputLabel: ctx.inputLabel };
   switch (view.kind) {
     case 'tree_ensemble':
@@ -63,17 +70,19 @@ function ModelDetail({ model, view }: { model: OMLEModel; view: ModelView }) {
 
 interface CenterPanelProps {
   maximized: boolean;
+  narrow: boolean;
+  onTogglePanel: (panel: Panel) => void;
   onToggleMaximize: () => void;
   drawerOpen: boolean;
   showInspector: () => void;
 }
 
-export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspector }: CenterPanelProps) {
-  const { state, dispatch, loadFile } = useApp();
+export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize, drawerOpen, showInspector }: CenterPanelProps) {
+  const { state, dispatch } = useApp();
   const { model, navHistory, navCursor } = state;
   const [showJsonEditor, setShowJsonEditor] = useState(false);
   const [dialog, setDialog] = useState<'search' | 'shortcuts' | null>(null);
-  const [focusRequest, setFocusRequest] = useState<Selection | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ selection: Selection; traceSlot?: number } | null>(null);
   const shortcutsEnabled = !showJsonEditor && !drawerOpen && !dialog;
 
   useEffect(() => {
@@ -86,19 +95,25 @@ export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspe
       } else if (model && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDialog('search');
-      } else if (model && e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
+      } else if (model && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'f') onToggleMaximize();
+        else if (maximized || narrow) return;
+        else if (key === 'l') onTogglePanel('sidebar');
+        else if (key === 'b') onTogglePanel('bottom');
+        else if (key === 'i') onTogglePanel('inspector');
+        else return;
         e.preventDefault();
-        onToggleMaximize();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shortcutsEnabled, model, onToggleMaximize]);
+  }, [shortcutsEnabled, model, maximized, narrow, onTogglePanel, onToggleMaximize]);
 
-  function locate(selection: Selection) {
+  function locate(selection: Selection, traceSlot?: number) {
     setDialog(null);
     dispatch({ type: 'LOCATE', selection });
-    setFocusRequest(selection);
+    setFocusRequest({ selection, traceSlot });
     if (selection.kind === 'tensor' || selection.kind === 'feature') showInspector();
   }
 
@@ -106,14 +121,18 @@ export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspe
   if (!model) {
     return showJsonEditor
       ? <JsonEditorPanel onClose={() => setShowJsonEditor(false)} />
-      : <><DropTarget onFile={loadFile} onOpenJson={() => setShowJsonEditor(true)} />{help}</>;
+      : <><DropTarget onOpenJson={() => setShowJsonEditor(true)} />{help}</>;
   }
 
   const currentView = navHistory[navCursor]?.view ?? { kind: 'top_graph' };
   const isGraphView = currentView.kind === 'top_graph' || currentView.kind === 'composite';
 
   const detailView = isGraphView ? null : (
-    <ModelDetail key={JSON.stringify(currentView)} model={model} view={currentView} />
+    <TraceSlot.Provider value={slot => locate({
+      kind: 'node', id: currentView.nodeName, compositePath: currentView.compositePath,
+    }, slot)}>
+      <ModelDetail key={JSON.stringify(currentView)} model={model} view={currentView} />
+    </TraceSlot.Provider>
   );
 
   const graphVisible = isGraphView && !showJsonEditor;
@@ -122,6 +141,8 @@ export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspe
     <div style={styles.root}>
       {/* Hide breadcrumb when JSON editor is open (editor has its own header) */}
       {!showJsonEditor && <BreadcrumbBar onOpenJsonEditor={() => setShowJsonEditor(true)}
+        showFileActions={narrow || maximized || !state.panels.sidebar}
+        onTogglePanel={narrow || maximized ? undefined : onTogglePanel}
         onSearch={() => setDialog('search')} maximized={maximized} onToggleMaximize={onToggleMaximize} />}
       {help}
       {dialog === 'search' && <ModelSearch model={model} onPick={locate} onDismiss={() => setDialog(null)} />}
@@ -147,10 +168,10 @@ export function CenterPanel({ maximized, onToggleMaximize, drawerOpen, showInspe
 
 // ── Drop target (no model loaded) ────────────────────────────────────────────
 
-function DropTarget({ onFile, onOpenJson }: { onFile: (f: File) => void; onOpenJson: () => void }) {
+function DropTarget({ onOpenJson }: { onOpenJson: () => void }) {
+  const { openFilePicker, loadFile } = useApp();
   const [dragging, setDragging] = useState(false);
   const [showUrl, setShowUrl] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div
@@ -161,21 +182,10 @@ function DropTarget({ onFile, onOpenJson }: { onFile: (f: File) => void; onOpenJ
         e.preventDefault();
         setDragging(false);
         const file = e.dataTransfer.files[0];
-        if (file) onFile(file);
+        if (file) void loadFile(file);
       }}
-      onClick={() => inputRef.current?.click()}
+      onClick={openFilePicker}
     >
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".json,.omle"
-        style={{ display: 'none' }}
-        onChange={e => {
-          const file = e.target.files?.[0];
-          if (file) onFile(file);
-          e.target.value = '';
-        }}
-      />
       <div style={styles.emptyIcon}><OMLEIconHtml size={64} /></div>
       <div style={styles.emptyTitle}>OMLE Viewer</div>
       <div style={styles.emptyDesc}>Drop an OMLE model file here to inspect and debug your model</div>

@@ -56,7 +56,7 @@ export function readRules(node: Node): RuleSet | { error: string } {
   };
 }
 
-// Debug snapshots are capped at 50 elements. Never match a partial basket.
+// Debug snapshots may end mid-row. Never match a partial basket.
 export function capturedBaskets(input: SerializedTensor | undefined) {
   if (!input?.data || input.dtype !== 'STRING') return [];
   const { data } = input;
