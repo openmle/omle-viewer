@@ -30,7 +30,7 @@ function inferNodeExpectedInputCols(model: OMLEModel, node: Node): number {
   return 0;
 }
 
-function inputs(node: Node): NameRef[] {
+export function inputRefs(node: Node): NameRef[] {
   return (node.inputs ?? []).flatMap(input => input.name ? [input.name]
     : input.range ? expandRange(input.range).map(value => ({ value })) : []);
 }
@@ -43,7 +43,7 @@ export function resolveInputGroups(model: OMLEModel, node: Node) {
   for (const producer of model.nodes ?? []) {
     for (const output of producer.outputs ?? []) producers.set(output.name, producer);
   }
-  const refs = inputs(node);
+  const refs = inputRefs(node);
   const inputLabel = refs.length === 1 && producers.has(refs[0].value) ? refs[0].value : null;
 
   function columns(ref: NameRef, fallback = 0, depth = 0): string[] {
@@ -66,7 +66,7 @@ export function resolveInputGroups(model: OMLEModel, node: Node) {
         const terms = tensor ? Array.from(tensorToData(tensor).data, String) : vocab?.strings?.map(String);
         if (terms?.length && (width <= 0 || terms.length === width)) return terms;
       }
-      const upstream = inputs(producer);
+      const upstream = inputRefs(producer);
       if (producer.op === 'Concat') {
         const labels = upstream.flatMap(input => columns(input, 0, depth + 1));
         if (labels.length && (width <= 0 || labels.length === width)) return labels;

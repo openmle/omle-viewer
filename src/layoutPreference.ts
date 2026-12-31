@@ -1,10 +1,9 @@
 export type BottomTab = 'logs' | 'inference' | 'debug';
 
-export type Panel = 'sidebar' | 'bottom' | 'inspector';
+export type Panel = 'bottom' | 'inspector';
 
 export interface LayoutPreference {
   panels: Record<Panel, boolean>;
-  sidebarWidth: number;
   inspectorWidth: number;
   bottomHeight: number;
   bottomTab: BottomTab;
@@ -12,12 +11,11 @@ export interface LayoutPreference {
 
 const key = 'omle-viewer.layout';
 export const defaultLayout: LayoutPreference = {
-  panels: { sidebar: true, bottom: true, inspector: true },
-  sidebarWidth: 240, inspectorWidth: 320, bottomHeight: 180, bottomTab: 'logs',
+  panels: { bottom: true, inspector: true },
+  inspectorWidth: 320, bottomHeight: 180, bottomTab: 'logs',
 };
 
 const ranges = {
-  sidebarWidth: [180, 480],
   inspectorWidth: [200, 600],
   bottomHeight: [80, 400],
 };
@@ -34,11 +32,9 @@ export function loadLayout(): LayoutPreference {
     return {
       // Layouts saved before the visibility controls have all panels open.
       panels: {
-        sidebar: saved.panels?.sidebar !== false,
         bottom: saved.panels?.bottom !== false,
         inspector: saved.panels?.inspector !== false,
       },
-      sidebarWidth: panelSize('sidebarWidth', saved.sidebarWidth),
       inspectorWidth: panelSize('inspectorWidth', saved.inspectorWidth),
       bottomHeight: panelSize('bottomHeight', saved.bottomHeight),
       bottomTab: saved.bottomTab === 'debug' || saved.bottomTab === 'inference' ? saved.bottomTab : 'logs',
@@ -48,9 +44,9 @@ export function loadLayout(): LayoutPreference {
   }
 }
 
-export function saveLayout({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
+export function saveLayout({ panels, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
   try {
-    window.localStorage.setItem(key, JSON.stringify({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab }));
+    window.localStorage.setItem(key, JSON.stringify({ panels, inspectorWidth, bottomHeight, bottomTab }));
   } catch {
     // Embedded viewers can still resize and change tabs without storage access.
   }

@@ -3,8 +3,8 @@ import React, { useState } from 'react';
 
 // ── Public component ──────────────────────────────────────────────────────────
 
-export function JsonView({ value, inline = false }: { value: unknown; inline?: boolean }) {
-  const [expandDepth, setExpandDepth] = useState(2);
+export function JsonView({ value, inline = false, defaultDepth = 2 }: { value: unknown; inline?: boolean; defaultDepth?: number }) {
+  const [expandDepth, setExpandDepth] = useState(defaultDepth);
   const [treeKey, setTreeKey] = useState(0);
   const isExpanded = expandDepth === Infinity;
 
@@ -17,7 +17,7 @@ export function JsonView({ value, inline = false }: { value: unknown; inline?: b
       <button
         style={s.expandBtn}
         onClick={() => {
-          const next = isExpanded ? 2 : Infinity;
+          const next = isExpanded ? defaultDepth : Infinity;
           setExpandDepth(next);
           setTreeKey(k => k + 1);
         }}
@@ -45,15 +45,14 @@ function JsonNode({ value, depth, defaultOpenDepth }: { value: unknown; depth: n
   if (typeof value !== 'object') return <span style={s.str}>{String(value)}</span>;
 
   const isArray = Array.isArray(value);
-  const entries: [string, unknown][] = isArray
-    ? (value as unknown[]).map((v, i) => [String(i), v])
-    : Object.entries(value as Record<string, unknown>);
+  const fields = isArray ? undefined : Object.entries(value);
+  const count = isArray ? value.length : fields!.length;
 
   const ob = isArray ? '[' : '{';
   const cb = isArray ? ']' : '}';
-  const summary = `${entries.length} ${isArray ? (entries.length === 1 ? 'item' : 'items') : (entries.length === 1 ? 'key' : 'keys')}`;
+  const summary = `${count} ${isArray ? (count === 1 ? 'item' : 'items') : (count === 1 ? 'key' : 'keys')}`;
 
-  if (entries.length === 0) {
+  if (count === 0) {
     return <span style={s.bracket}>{ob}{cb}</span>;
   }
 
@@ -68,6 +67,7 @@ function JsonNode({ value, depth, defaultOpenDepth }: { value: unknown; depth: n
     );
   }
 
+  const entries: [string, unknown][] = fields ?? (value as unknown[]).map((v, i) => [String(i), v]);
   return (
     <span style={s.expandedWrap}>
       <button style={s.openHeader} onClick={() => setOpen(false)}>

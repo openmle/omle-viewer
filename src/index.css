@@ -74,6 +74,8 @@
   --t-node-dim-opacity: 0.58;
   --t-node-arrow-opacity: 1;
   --t-node-done: var(--t-ok-bg);
+  --t-current-step: #ffab55;
+  --t-current-step-bg: #4b301b;
 
   /* Edges */
   --t-edge:      #7d8996;
@@ -181,6 +183,8 @@
   --t-node-dim-opacity: 0.25;
   --t-node-arrow-opacity: 1;
   --t-node-done: var(--t-ok-bg);
+  --t-current-step: #b94708;
+  --t-current-step-bg: #ffead4;
 
   --t-edge:      #778697;
   --t-edge-sel:  var(--t-accent);
@@ -224,6 +228,19 @@
 
 [data-hovered] .node-border {
   filter: drop-shadow(0 0 4px var(--t-node-glow));
+}
+
+/* The playback cursor stays distinct from hover, selection and completed steps. */
+[data-node][aria-current="step"] {
+  --t-node-hdr: var(--t-current-step-bg);
+  --t-active: var(--t-current-step-bg);
+}
+[data-node][aria-current="step"] .node-border {
+  stroke: var(--t-current-step);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+  filter: none;
+  transition: none;
 }
 
 .node-viewer { cursor: pointer; color: var(--t-accent2); }

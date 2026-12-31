@@ -1,4 +1,4 @@
-import type { Node } from '@openmle/omle';
+import type { Node, TaskType } from '@openmle/omle';
 import { isAssociationRules } from './associationRules.ts';
 
 const textTitles = {
@@ -58,7 +58,7 @@ const transformationTitles = {
   MapValues: 'Value lookup',
   Imputer: 'Missing value imputation',
   PolynomialFeatures: 'Polynomial features',
-  projection: 'Linear projection',
+  projection: 'Linear transform',
   PCA: 'Principal component analysis',
   TruncatedSVD: 'Truncated SVD',
 };
@@ -89,18 +89,27 @@ export type ModelView = { nodeName: string; compositePath: string[] } & (
   | { kind: Exclude<ViewerKind, 'tree'> }
 );
 
-// Spark and scikit-learn can export a projection as a task-free Linear
-// node. Never infer a specific algorithm from the node name.
+// The 0.6.2 declarations predate the TRANSFORM value used by newer models.
+export const TRANSFORM_TASK = 'TRANSFORM' as TaskType;
+
+// A Linear whose task_type is TRANSFORM is a linear transform (a PCA
+// projection, a DCT, random features), not a model. Which algorithm it came
+// from is in its omle.source.class, never inferred from the node name.
 function isProjection(node: Node) {
-  if (node.op !== 'Linear' || !node.linear || (node.domain && node.domain !== 'omle.ml')) return false;
-  const { task_type, post_transform } = node.linear;
-  if (task_type && task_type !== 'TASK_TYPE_UNSPECIFIED') return false;
-  if (post_transform && post_transform !== 'IDENTITY' && post_transform !== 'POST_TRANSFORM_UNSPECIFIED') return false;
-  if (node.outputs?.length !== 1) return false;
-  const [out] = node.outputs;
-  if (out.role === 'TRANSFORMED_VALUE') return true;
-  if (out.role && out.role !== 'OUTPUT_ROLE_UNSPECIFIED' && out.role !== 'INTERMEDIATE') return false;
-  return (out.type?.shape?.[1] ?? 0) > 1;
+  return node.op === 'Linear' && node.linear?.task_type === TRANSFORM_TASK
+    && (!node.domain || node.domain === 'omle.ml');
+}
+
+export type NodeSource = { framework?: string; className?: string; shortName?: string; step?: string };
+
+/** The source step a node was converted from (Node.metadata omle.source.*). */
+export function nodeSource(node: Node): NodeSource | undefined {
+  const m = node.metadata ?? {};
+  const className = m['omle.source.class'] || undefined;
+  const step = m['omle.source.step'] || undefined;
+  const framework = m['omle.source.framework'] || undefined;
+  if (!className && !framework) return;
+  return { framework, className, shortName: className?.split('.').pop(), step };
 }
 
 export function viewerKind(node: Node): ViewerKind | undefined {
@@ -137,5 +146,6 @@ export function modelEntry(node: Node, compositePath: string[] = []) {
   const view: ModelView = kind === 'tree'
     ? { kind, nodeName, compositePath, treeIndex: 0 }
     : { kind, nodeName, compositePath };
-  return { view, label: viewerTitles[kind] + ' · ' + nodeName };
+  const source = nodeSource(node)?.shortName;
+  return { view, label: viewerTitles[kind] + (source ? ` (${source})` : '') + ' · ' + nodeName };
 }

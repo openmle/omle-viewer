@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Engine } from '@openmle/omle';
 import type { InferenceOutput, OMLEModel, TensorData } from '@openmle/omle';
 import { displayValue, formFields, formPayload, sampleValues } from '../inferenceForm.ts';
+import { generateFormValues } from '../sampleGenerator.ts';
 import { isOriginal, sliderRange, probabilityRows, numericChange, outputChange } from '../inferenceComparison.ts';
 import { SampleToolbar } from './SampleToolbar.tsx';
 import { CopyButton } from './shared/CopyButton.tsx';
@@ -85,7 +86,8 @@ export function LiveInference({ model, draft, setDraft, onDebug }: Props) {
 
   return (
     <div className="live-inference">
-      <SampleToolbar samples={samples} index={sample} onSelect={load} onReset={() => load(sample)}>
+      <SampleToolbar samples={samples} index={sample} onSelect={load} onReset={() => load(sample)}
+        onGenerate={() => setDraft({ model, sample, values: generateFormValues(model, fields), typing: false })}>
         {!!count && <span className="live-edits" role="status">{count} modified<span> {count === 1 ? 'field' : 'fields'}</span></span>}
         <CopyButton label="Copy inference input JSON" text="Copy input" disabled={!payload} getText={() => prettyJson(payload)} />
         <CopyButton label="Copy inference output JSON" text="Copy output" disabled={!prediction?.output}

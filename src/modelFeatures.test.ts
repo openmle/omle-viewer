@@ -13,15 +13,15 @@ const model: OMLEModel = {
   ],
 };
 
-test('sidebar and input inspector use the same names and preserve parent indexes', () => {
+test('grouped features and input inspector use the same names and preserve parent indexes', () => {
   const features = modelFeatures(model);
-  const sidebar = inputFeatureRows(features);
-  expect(sidebar.get('age')).toEqual([
+  const groups = inputFeatureRows(features);
+  expect(groups.get('age')).toEqual([
     { name: 'age', feature: { name: 'age', measure_level: 'CONTINUOUS' }, globalIndex: 0 },
   ]);
   const input = inputFeatureRows(features, 'left');
   expect(input.size).toBe(1);
-  expect(input.get('left')).toEqual(sidebar.get('left'));
+  expect(input.get('left')).toEqual(groups.get('left'));
   expect(input.get('left')?.map(r => [r.name, r.globalIndex])).toEqual([['x01', 1], ['x02', 1]]);
 });
 

@@ -1,8 +1,10 @@
 import { FONT } from './typography.ts';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useApp } from '../App.tsx';
 import type { Selection } from '../state.ts';
-import { captureLimits } from '../debugTrace.ts';
+import { captureLabel, captureLimits } from '../debugTrace.ts';
+import { prettyJson } from '../copyJson.ts';
+import { resolveScopedSteps } from './graph/scopedSteps.ts';
 import { generateSampleInput } from '../sampleGenerator.ts';
 import { LiveInference, type Draft } from './LiveInference.tsx';
 import { sampleJson } from '../inferenceForm.ts';
@@ -12,8 +14,19 @@ import type { BottomTab } from '../layoutPreference.ts';
 
 export function BottomPanel({ showInspector }: { showInspector: () => void }) {
   const { state, dispatch, runInference } = useApp();
-  const { logs, model, verificationDebug, inferenceInputJson, inferenceOutputJson, isRunningInference } = state;
+  const { logs, model, verificationDebug, inferenceInputJson, isRunningInference } = state;
   const tab = state.bottomTab;
+  // Follow playback, even when the inspector is previewing a different node.
+  const view = state.navHistory[state.navCursor].view;
+  const path = view.kind === 'top_graph' ? [] : view.compositePath;
+  const playback = tab === 'debug' && !!state.inferenceSteps?.length;
+  const step = playback ? resolveScopedSteps(state.inferenceSteps, path)?.[state.inferenceStepIdx] : undefined;
+  const stepKey = step && JSON.stringify([...path, step.nodeName]);
+  const outputJson = useMemo(() => {
+    if (!playback) return state.inferenceOutputJson;
+    return step ? prettyJson(step.outputs) : null;
+  }, [playback, step, state.inferenceOutputJson]);
+  const partial = step && Object.values(step.outputs).some(tensor => captureLabel(tensor));
   const setTab = (tab: BottomTab) => dispatch({ type: 'SET_BOTTOM_TAB', tab });
   const [sampleIdx, setSampleIdx] = useState(0);
   const logListRef = useRef<HTMLDivElement>(null);
@@ -40,11 +53,14 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
     dispatch({ type: 'REPLACE_DEBUG_INPUT', json });
   }
 
-  function selectDebugSample(index: number) {
-    const json = buildSampleJson(index);
-    setSampleIdx(index);
+  function runDebugInput(json: string) {
     replaceDebugInput(json);
     runInference(json);
+  }
+
+  function selectDebugSample(index: number) {
+    setSampleIdx(index);
+    runDebugInput(buildSampleJson(index));
   }
 
   function openInDebug(json: string, sample: number) {
@@ -101,6 +117,8 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
         {tab === 'debug' && (
           <>
             <SampleToolbar samples={samples} index={sampleIdx} onSelect={selectDebugSample}
+              onGenerate={model ? () => runDebugInput(generateSampleInput(model)) : undefined}
+              generateDisabled={isRunningInference}
               source={verificationDebug && <>
                 <span title="Verification inputs">Case {verificationDebug.index + 1}</span>
                 {samples.length > 0 && <button title="Return to sample inputs"
@@ -115,12 +133,10 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
                   {captureLimits.map(limit => <option key={limit}>{limit}</option>)}
                 </select>
               </label>}
-              {model && (
-                <button title="Generate random sample input from model schema" aria-label="Generate"
-                  onClick={() => replaceDebugInput(generateSampleInput(model))}>
-                  ⚄<span className="generate-label"> Generate</span>
-                </button>
-              )}
+              <CopyButton label="Copy Debug input JSON" text="Copy input" disabled={!inferenceInputJson}
+                getText={() => inferenceInputJson} />
+              <CopyButton key={stepKey} label="Copy Debug output" text="Copy output" disabled={!outputJson}
+                getText={() => outputJson ?? ''} />
               <button className="sample-primary" title="Run inference with the current JSON"
                 disabled={!model || isRunningInference} onClick={() => runInference()}>
                 {isRunningInference ? '…' : '▶ Run'}
@@ -128,12 +144,9 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
             </SampleToolbar>
             <div style={styles.debugLayout}>
               <div style={styles.debugCol}>
-                <div style={styles.debugLabel}>
-                  <label htmlFor="debug-input">Input JSON</label>
-                  <CopyButton label="Copy Debug input JSON" disabled={!inferenceInputJson} getText={() => inferenceInputJson} />
-                </div>
                 <textarea
                   id="debug-input"
+                  aria-label="Input JSON"
                   style={styles.jsonArea}
                   value={inferenceInputJson}
                   onChange={e => dispatch({ type: 'SET_INFERENCE_INPUT', json: e.target.value })}
@@ -141,14 +154,15 @@ export function BottomPanel({ showInspector }: { showInspector: () => void }) {
                   placeholder='{}'
                 />
               </div>
-              <div style={styles.debugCol}>
-                <div style={styles.debugLabel}>
-                  {state.inferenceError ? 'Run failed' : 'Output JSON'}
-                  <CopyButton label="Copy Debug output" disabled={!inferenceOutputJson} getText={() => inferenceOutputJson ?? ''} />
-                </div>
-                <pre style={{ ...styles.outputArea, ...(state.inferenceError ? { color: 'var(--t-err)' } : {}) }}>
-                  {state.inferenceError ?? inferenceOutputJson ?? (model ? 'Press ▶ Run to execute' : 'No model loaded')}
-                </pre>
+              <div style={{ ...styles.debugCol, flexDirection: 'column' }}>
+                {state.inferenceError && <pre role="alert" aria-label="Run failed"
+                  style={{ ...styles.outputArea, color: 'var(--t-err)', ...(step && { flex: '0 1 auto', maxHeight: '40%' }) }}>
+                  <strong>Run failed</strong>{'\n'}{state.inferenceError}
+                </pre>}
+                {partial && <span style={styles.captureNote}>Partial output · {state.captureLimit} values per tensor</span>}
+                {(!state.inferenceError || step) && <pre key={stepKey} role="region" aria-label="Output JSON" style={styles.outputArea}>
+                  {outputJson ?? (playback ? 'No step recorded in this graph' : model ? 'Press ▶ Run to execute' : 'No model loaded')}
+                </pre>}
               </div>
             </div>
           </>
@@ -211,17 +225,18 @@ const styles: Record<string, React.CSSProperties> = {
   logMsg: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' },
   empty: { color: 'var(--t-muted)', padding: '8px 14px', fontStyle: 'italic' },
   debugLayout: { flex: 1, display: 'flex', overflow: 'auto', gap: 10, padding: '5px 10px 8px' },
-  debugCol: { flex: 1, minWidth: 0, minHeight: 64, display: 'flex', flexDirection: 'column', gap: 4 },
-  debugLabel: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: FONT.small,
-    color: 'var(--t-text4)', fontWeight: 700, letterSpacing: '0.06em' },
+  captureNote: { fontSize: FONT.caption, paddingInline: 5, color: 'var(--t-warn)' },
+  debugCol: {
+    flex: 1, minWidth: 0, minHeight: 64, display: 'flex', alignItems: 'flex-start',
+    background: 'var(--t-input)', border: '1px solid var(--t-frame)', borderRadius: 5, padding: 3,
+  },
   jsonArea: {
-    flex: 1, minHeight: 0, fontFamily: 'monospace', fontSize: FONT.small, background: 'var(--t-input)',
-    border: '1px solid var(--t-frame)', borderRadius: 5, padding: 8, color: 'var(--t-accent2)',
-    resize: 'none', outline: 'none',
+    flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: 'monospace', fontSize: FONT.small,
+    background: 'transparent', border: 'none', padding: 5, color: 'var(--t-accent2)', resize: 'none',
   },
   outputArea: {
-    flex: 1, minHeight: 0, fontFamily: 'monospace', fontSize: FONT.small, background: 'var(--t-input)',
-    border: '1px solid var(--t-frame)', borderRadius: 5, padding: 8, color: 'var(--t-text2)',
+    flex: 1, minWidth: 0, alignSelf: 'stretch', fontFamily: 'monospace', fontSize: FONT.small,
+    padding: 5, color: 'var(--t-text2)',
     overflow: 'auto', margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
   },
 };

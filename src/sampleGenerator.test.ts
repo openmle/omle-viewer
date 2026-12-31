@@ -1,7 +1,8 @@
 // Unit tests for sampleGenerator.ts — sample input generation from model schema.
 
 import { describe, test, expect } from 'vitest';
-import { generateSampleInput } from './sampleGenerator.js';
+import { generateFormValues, generateSampleInput } from './sampleGenerator.js';
+import { formFields, formPayload } from './inferenceForm.ts';
 import type { OMLEModel } from '@openmle/omle';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -9,6 +10,46 @@ import type { OMLEModel } from '@openmle/omle';
 function parse(model: Parameters<typeof generateSampleInput>[0]): Record<string, unknown> {
   return JSON.parse(generateSampleInput(model));
 }
+
+describe('generateFormValues', () => {
+  test('respects encoder choices and open intervals for individual matrix columns', () => {
+    const model: OMLEModel = {
+      inputs: [
+        { name: 'color', type: { dtype: 'STRING', shape: [-1] } },
+        { name: 'X', type: { dtype: 'INT32', shape: [-1, 2] }, features: [2, 8].map(i => ({ name: 'x' + i,
+          domain: { continuous: { intervals: [{
+            left_margin: { int_value: i }, right_margin: { int_value: i + 2 }, closure: 'OPEN_OPEN' as const,
+          }] } },
+        })) },
+        { name: 'flag', type: { dtype: 'BOOL', shape: [-1] } },
+      ],
+      nodes: [{ name: 'encode', op: 'OrdinalEncoder', inputs: [{ name: { value: 'color' } }],
+        attributes: [{ name: 'categories', strings: ['red', 'blue'] }] }],
+    };
+    const fields = formFields(model);
+    const values = generateFormValues(model, fields);
+    expect(['red', 'blue']).toContain(values[0]);
+    expect(values.slice(1, 3)).toEqual(['3', '9']);
+    const { payload } = formPayload(model, fields, values);
+    expect(payload?.X.data).toEqual([3, 9]);
+    expect(typeof payload?.flag.data[0]).toBe('boolean');
+  });
+
+  test('generates a basket that matches a stored rule', () => {
+    const model: OMLEModel = {
+      inputs: [{ name: 'items', type: { dtype: 'STRING', shape: [-1, -1] } }],
+      nodes: [{ name: 'rules', op: 'AssociationRules', inputs: [{ name: { value: 'items' } }], attributes: [
+        { name: 'antecedents', strings: ['01', 'B'] }, { name: 'antecedent_offsets', ints: [0, 2] },
+        { name: 'consequents', strings: ['C'] }, { name: 'consequent_offsets', ints: [0, 1] },
+      ] }],
+    };
+    const fields = formFields(model);
+    const values = generateFormValues(model, fields);
+    expect(values).toEqual(['01, B']);
+    expect(formPayload(model, fields, values).payload?.items.data).toEqual(['01', 'B']);
+    expect(parse(model).items).toEqual({ dtype: 'STRING', shape: [1, 2], data: ['01', 'B'] });
+  });
+});
 
 // ── generateSampleInput ───────────────────────────────────────────────────────
 

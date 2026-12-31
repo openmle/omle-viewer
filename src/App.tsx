@@ -2,7 +2,6 @@ import React, { createContext, useContext, useReducer, useCallback, useRef, useS
 import { fromJSON, fromProtoBinary, validate, validateInputs } from '@openmle/omle';
 import type { AppState, Action, LogEntry } from './state.ts';
 import { reducer, initialState } from './state.ts';
-import { Sidebar } from './components/Sidebar.tsx';
 import { CenterPanel } from './components/CenterPanel.tsx';
 import { Inspector } from './components/Inspector.tsx';
 import { BottomPanel } from './components/BottomPanel.tsx';
@@ -26,6 +25,8 @@ interface AppContextValue {
   openFilePicker: () => void;
   loadFile: (file: File) => Promise<void>;
   loadUrl: (url: string) => Promise<string | null>;  // returns error message or null on success
+  pendingUrl: string | null;
+  cancelUrl: () => void;
   loadJson: (text: string) => string | null;  // returns error message or null on success
   runInference: (overrideJson?: string) => void;
 }
@@ -102,29 +103,48 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
   const fileInput = useRef<HTMLInputElement>(null);
   const openFilePicker = () => fileInput.current?.click();
+  const urlRequest = useRef<AbortController | null>(null);
+  const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const cancelUrl = useCallback(() => {
+    urlRequest.current?.abort();
+    urlRequest.current = null;
+    setPendingUrl(null);
+  }, []);
 
   const loadFile = useCallback(async (file: File) => {
+    cancelUrl();
     try {
-      addLog('info', `Loading ${file.name}…`);
+      addLog('info', `Loading ${file.name}`);
       loadBytes(await file.arrayBuffer(), file.name);
       setModelParam(null);
     } catch (e) {
       addLog('error', `Failed to load ${file.name}: ${(e as Error).message}`);
     }
-  }, [addLog, loadBytes, setModelParam]);
+  }, [addLog, loadBytes, setModelParam, cancelUrl]);
 
   const loadUrl = useCallback(async (input: string): Promise<string | null> => {
+    urlRequest.current?.abort();
+    const request = new AbortController();
+    urlRequest.current = request;
+    setPendingUrl(input);
     try {
-      addLog('info', `Fetching ${input}…`);
-      const { url, buf } = await fetchModelBytes(input);
+      addLog('info', `Fetching ${input}`);
+      const { url, buf } = await fetchModelBytes(input, fetch, request.signal);
+      if (request.signal.aborted) return null;
       loadBytes(buf, fileNameFromUrl(url));
       // Make the page link shareable: reopening it loads the same model.
       setModelParam(input.trim());
       return null;
     } catch (e) {
+      if (request.signal.aborted) return null;
       const msg = (e as Error).message;
       addLog('error', `Failed to load ${input}: ${msg}`);
       return msg;
+    } finally {
+      if (urlRequest.current === request) {
+        urlRequest.current = null;
+        setPendingUrl(null);
+      }
     }
   }, [addLog, loadBytes, setModelParam]);
 
@@ -207,7 +227,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
   }, [state, addLog]);
 
   return (
-    <AppContext.Provider value={{ state, verification, dispatch, openFilePicker, loadFile, loadUrl, loadJson, runInference }}>
+    <AppContext.Provider value={{ state, verification, dispatch, openFilePicker, loadFile, loadUrl, pendingUrl, cancelUrl, loadJson, runInference }}>
       <input ref={fileInput} type="file" hidden accept=".json,.omle" onChange={e => {
         const file = e.currentTarget.files?.[0];
         e.currentTarget.value = '';
@@ -222,29 +242,42 @@ export default function App({ initialModelJson, widgetMode = false }: {
   );
 }
 
-// ── Four-panel layout ─────────────────────────────────────────────────────────
+// ── Canvas and panels ─────────────────────────────────────────────────────────
 
 function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   const { state, dispatch } = useApp();
-  const { panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab } = state;
+  const { panels, inspectorWidth, bottomHeight, bottomTab } = state;
   const [dragging, setDragging] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
+
+  // The toolbar can wrap when resizing the Inspector or opening a narrow viewer.
+  useEffect(() => {
+    const root = layout.current;
+    const toolbar = root?.querySelector<HTMLElement>('.viewer-toolbar');
+    if (!root || !toolbar || !state.model) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? toolbar.offsetHeight;
+      root.style.setProperty('--toolbar-height', height + 'px');
+    });
+    observer.observe(toolbar, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [state.model]);
 
   useEffect(() => {
-    if (!dragging) saveLayout({ panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab });
-  }, [dragging, panels, sidebarWidth, inspectorWidth, bottomHeight, bottomTab]);
+    if (!dragging) saveLayout({ panels, inspectorWidth, bottomHeight, bottomTab });
+  }, [dragging, panels, inspectorWidth, bottomHeight, bottomTab]);
 
   const startDrag = (panel: Panel) => (e: React.MouseEvent) => {
     e.preventDefault();
     setDragging(true);
     // CSS can shrink a restored panel to fit a smaller window. Start at its visible size.
     const handle = e.currentTarget;
-    const element = panel === 'sidebar' ? handle.previousElementSibling : handle.nextElementSibling;
+    const element = handle.nextElementSibling;
     const { width, height } = element!.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
     const onMouseMove = (ev: MouseEvent) => {
       if (panel === 'bottom') dispatch({ type: 'RESIZE_BOTTOM', height: height + startY - ev.clientY });
-      else if (panel === 'sidebar') dispatch({ type: 'RESIZE_SIDEBAR', width: width + ev.clientX - startX });
       else dispatch({ type: 'RESIZE_INSPECTOR', width: width + startX - ev.clientX });
     };
     const onMouseUp = () => {
@@ -258,141 +291,60 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
     window.addEventListener('blur', onMouseUp);
   };
 
-  // Below the breakpoint the two side panels stop being columns and become
-  // overlay drawers, closed by default, so the graph gets the whole width.
   const isNarrow = useIsNarrow();
-  const [drawer, setDrawer] = useState<'sidebar' | 'inspector' | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const hidePanels = maximized && !!state.model;
   // Leave panels mounted to retain form drafts, scroll positions and open sections.
-  // The welcome screen has no panel controls, so always expose its file picker.
-  const hidden = (panel: Panel) => hidePanels || (state.model && !panels[panel])
+  const hidden = (panel: Panel) => !state.model || hidePanels || !panels[panel]
     ? { display: 'none' } : undefined;
   const togglePanel = (panel: Panel) =>
     dispatch({ type: 'SET_PANEL_VISIBLE', panel, visible: !panels[panel] });
   const showInspector = () => {
     setMaximized(false);
-    if (isNarrow) setDrawer('inspector');
+    if (isNarrow) setDrawerOpen(true);
     else if (!panels.inspector) dispatch({ type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: true });
   };
-  const center = (
-    <CenterPanel
-      maximized={hidePanels}
-      narrow={isNarrow}
-      onTogglePanel={togglePanel}
-      onToggleMaximize={() => setMaximized(value => !value)}
-      drawerOpen={!!drawer}
-      showInspector={showInspector}
-    />
-  );
-
   useEffect(() => { if (!state.model) setMaximized(false); }, [state.model]);
-
+  // Reveal the editor or graph after either action in the mobile Inspector.
+  useEffect(() => { setDrawerOpen(false); }, [state.showJsonEditor]);
   useEffect(() => {
-    if (state.verificationDebug) setDrawer(null);
-  }, [state.verificationDebug]);
+    if (!isNarrow || state.verificationDebug || !state.model) setDrawerOpen(false);
+  }, [isNarrow, state.verificationDebug, state.model]);
 
-  // Leaving a drawer open while the window grows back would leave a panel
-  // floating over the restored three-column layout.
-  useEffect(() => { if (!isNarrow) setDrawer(null); }, [isNarrow]);
-
-  if (isNarrow) {
-    return (
-      <div
-        className={widgetMode ? undefined : 'omle-root-mobile'}
-        style={{ ...styles.root, flexDirection: 'column', width: '100%',
-                 ...(widgetMode ? { height: '100%' } : null) }}
-      >
-        <div style={{ ...styles.mobileBar, display: hidePanels ? 'none' : 'flex' }}>
-          <button
-            style={{ ...styles.mobileBtn, ...(drawer === 'sidebar' ? styles.mobileBtnOn : null) }}
-            onClick={() => setDrawer(d => (d === 'sidebar' ? null : 'sidebar'))}
-            aria-label="Toggle model outline"
-            aria-expanded={drawer === 'sidebar'}
-          >☰ Outline</button>
-          {state.model && <button
-            style={{ ...styles.mobileBtn, ...(panels.bottom ? styles.mobileBtnOn : null) }}
-            aria-label="Toggle bottom panel"
-            aria-expanded={panels.bottom}
-            onClick={() => togglePanel('bottom')}
-          >Bottom</button>}
-          <button
-            style={{ ...styles.mobileBtn, ...(drawer === 'inspector' ? styles.mobileBtnOn : null) }}
-            onClick={() => setDrawer(d => (d === 'inspector' ? null : 'inspector'))}
-            aria-label="Toggle inspector"
-            aria-expanded={drawer === 'inspector'}
-          >Inspector ⓘ</button>
-        </div>
-
-        <div key="center" style={styles.centerColumn}>
-          <div style={styles.centerPanel}>
-            {center}
-          </div>
-          {/* The drag handle is pointless on touch, so the bottom panel keeps a
-              fixed share of the viewport rather than a pixel height that was
-              chosen for a desktop window. */}
-          <div style={{ ...styles.bottomPanel, height: '38%', ...hidden('bottom') }}>
-            <BottomPanel showInspector={showInspector} />
-          </div>
-        </div>
-
-        {drawer && (
-          <>
-            <div style={styles.scrim} onClick={() => setDrawer(null)} />
-            <div
-              style={{
-                ...styles.drawer,
-                ...(drawer === 'sidebar' ? { left: 0, borderRight: '1px solid var(--t-border)' }
-                                         : { right: 0, borderLeft: '1px solid var(--t-border)' }),
-              }}
-            >
-              {drawer === 'sidebar' ? <Sidebar /> : <Inspector />}
-            </div>
-          </>
-        )}
-      </div>
-    );
-  }
+  const drawer = isNarrow && drawerOpen && !hidePanels;
+  const inspector = isNarrow
+    ? { ...styles.drawer, display: drawer ? 'flex' : 'none' }
+    : { ...styles.inspector, width: inspectorWidth, ...hidden('inspector') };
 
   return (
-    <div style={{ ...styles.root, height: widgetMode ? '100%' : '100vh', width: widgetMode ? '100%' : '100vw' }}>
-      {/* Left sidebar */}
-      <div style={{ ...styles.sidebar, width: sidebarWidth, ...hidden('sidebar') }}>
-        <Sidebar showInspector={showInspector} />
-      </div>
-
-      {/* Sidebar resize handle */}
-      <div
-        style={{ ...styles.handleV, ...hidden('sidebar') }}
-        onMouseDown={startDrag('sidebar')}
-      />
-
-      {/* Center + bottom */}
-      <div key="center" style={{ ...styles.centerColumn, minWidth: 272 }}>
+    <div ref={layout} className={isNarrow && !widgetMode ? 'omle-root-mobile' : undefined}
+      style={{ ...styles.root, height: widgetMode ? '100%' : isNarrow ? undefined : '100vh', width: '100%' }}>
+      <div style={{ ...styles.centerColumn, minWidth: isNarrow ? 0 : 272 }}>
+        {isNarrow && state.model && !hidePanels && (
+          <div style={styles.mobileBar}>
+            <button style={{ ...styles.mobileBtn, ...(panels.bottom ? styles.mobileBtnOn : null) }}
+              aria-label="Toggle bottom panel" aria-expanded={panels.bottom}
+              onClick={() => togglePanel('bottom')}>Bottom</button>
+            <button style={{ ...styles.mobileBtn, ...(drawer ? styles.mobileBtnOn : null) }}
+              aria-label="Toggle inspector" aria-expanded={drawer}
+              onClick={() => setDrawerOpen(open => !open)}>Inspector ⓘ</button>
+          </div>
+        )}
         <div style={styles.centerPanel}>
-          {center}
+          <CenterPanel key={state.model ? state.modelRevision : 'welcome'} maximized={hidePanels} narrow={isNarrow}
+            onTogglePanel={togglePanel} onToggleMaximize={() => setMaximized(value => !value)}
+            drawerOpen={drawer} showInspector={showInspector} />
         </div>
-
-        {/* Bottom resize handle */}
-        <div
-          style={{ ...styles.handleH, ...hidden('bottom') }}
-          onMouseDown={startDrag('bottom')}
-        />
-
-        <div style={{ ...styles.bottomPanel, height: bottomHeight, maxHeight: '60%', ...hidden('bottom') }}>
+        {!isNarrow && <div style={{ ...styles.handleH, ...hidden('bottom') }} onMouseDown={startDrag('bottom')} />}
+        <div style={{ ...styles.bottomPanel, height: isNarrow ? '38%' : bottomHeight, maxHeight: '60%', ...hidden('bottom') }}>
           <BottomPanel showInspector={showInspector} />
         </div>
       </div>
-
-      {/* Inspector resize handle */}
-      <div
-        style={{ ...styles.handleV, ...hidden('inspector') }}
-        onMouseDown={startDrag('inspector')}
-      />
-
-      {/* Right inspector */}
-      <div style={{ ...styles.inspector, width: inspectorWidth, ...hidden('inspector') }}>
-        <Inspector />
+      {!isNarrow && <div style={{ ...styles.handleV, ...hidden('inspector') }} onMouseDown={startDrag('inspector')} />}
+      {drawer && <div style={styles.scrim} onClick={() => setDrawerOpen(false)} />}
+      <div style={inspector}>
+        {state.model && <Inspector key={state.modelRevision} />}
       </div>
     </div>
   );
@@ -411,13 +363,6 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--t-text)',
     fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
     fontSize: 13,
-  },
-  sidebar: {
-    minWidth: 180,
-    overflow: 'hidden',
-    borderRight: '1px solid var(--t-border)',
-    display: 'flex',
-    flexDirection: 'column',
   },
   centerColumn: {
     flex: 1,
@@ -490,6 +435,8 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 40,
   },
   drawer: {
+    right: 0,
+    borderLeft: '1px solid var(--t-border)',
     position: 'fixed',
     top: 0,
     bottom: 0,

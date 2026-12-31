@@ -48,17 +48,3 @@
 }
 .model-debug strong { color: var(--t-accent2); }
 .model-debug b { font-family: monospace; color: var(--t-text); }
-
-.ensemble-row { background: transparent; }
-.ensemble-row:hover, .ensemble-row:focus-visible { background: var(--t-hover); outline-offset: -2px; }
-.tree-controls button {
-  border: 1px solid var(--t-frame);
-  border-radius: 5px;
-  padding: 4px 8px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  color: var(--t-text2);
-  background: var(--t-surface);
-}
-.tree-controls button:hover { border-color: var(--t-accent); }

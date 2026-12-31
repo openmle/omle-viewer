@@ -37,18 +37,22 @@ export type ModelFormat = 'json' | 'proto';
 
 /**
  * Decide the format from the bytes rather than the extension, since URLs often
- * lack one (or carry a query string). A JSON model is an object, so its first
- * non-whitespace byte is '{'; anything else is treated as protobuf.
+ * lack one (or carry a query string). A protobuf metadata field of length 123
+ * starts with 0x0a 0x7b, which also looks like a newline and a JSON object.
+ * Check for a quoted key or an empty object after the opening brace.
  */
 export function sniffFormat(buf: ArrayBuffer): ModelFormat {
   const bytes = new Uint8Array(buf, 0, Math.min(buf.byteLength, 64));
   const hasBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  let opened = false;
   for (let i = hasBom ? 3 : 0; i < bytes.length; i++) {
     const b = bytes[i];
     if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
-    return b === 0x7b ? 'json' : 'proto';
+    if (opened) return b === 0x22 || b === 0x7d ? 'json' : 'proto';
+    if (b !== 0x7b) return 'proto';
+    opened = true;
   }
-  return 'proto';
+  return opened ? 'json' : 'proto';
 }
 
 /** A Git LFS pointer is a tiny text file standing in for the real model. */
@@ -61,12 +65,13 @@ export function isGitLfsPointer(buf: ArrayBuffer): boolean {
 export async function fetchModelBytes(
   rawUrl: string,
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<{ url: string; buf: ArrayBuffer }> {
   const url = normalizeModelUrl(rawUrl);
 
   let res: Response;
   try {
-    res = await fetchImpl(url);
+    res = await fetchImpl(url, { signal });
   } catch {
     // fetch() rejects with an opaque TypeError for both network failures and
     // CORS refusals; the browser deliberately doesn't say which.

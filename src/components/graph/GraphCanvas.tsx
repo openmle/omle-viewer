@@ -3,6 +3,7 @@
 import { LineagePanel, ProfilePanel } from './AnalysisPanel.tsx';
 import { buildFeatureIndex, sameScope, sourceColumns, traceFeature, type FeatureChoice } from './featureLineage.ts';
 import { executionProfile } from './profile.ts';
+import { debugColumns, debugInputs } from '../../debugTrace.ts';
 import { modelEntry } from '../../modelViewer.ts';
 import { NodeActions, focusLabels } from './NodeActions.tsx';
 import { PlaybackBar } from './PlaybackBar.tsx';
@@ -13,7 +14,7 @@ import { useApp } from '../../App.tsx';
 import type { Selection } from '../../state.ts';
 import { ignoreShortcut, shortcuts, type Shortcut } from '../shortcuts.ts';
 import {
-  buildGraphData, computeLineage, DIM, graphView,
+  buildGraphData, computeLineage, DIM, graphView, stepLabelPosition,
   type GNode, focusGraph, type GraphFocus,
 } from './layout.ts';
 import { breakpointId, playbackTimeline, resolveScopedSteps, resultStep, type PlaybackStep } from './scopedSteps.ts';
@@ -134,7 +135,7 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
     : source !== undefined ? `input:${source}`
     : null;
 
-  // Search, sidebar selection and playback can move outside the focused branch.
+  // Search, Inspector selection and playback can move outside the focused branch.
   useLayoutEffect(() => {
     if (focus && selectedNodeId && !graphData?.nodes.has(selectedNodeId)) setFocus(null);
   }, [focus, selectedNodeId, graphData]);
@@ -231,29 +232,6 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
     return () => window.clearTimeout(timer);
   }, [isPlaying, interactive, sequence, position, playStep]);
 
-  // Scroll the active node into rough center when step changes
-  useEffect(() => {
-    if (scopedIdx < 0 || !scopedSteps || !containerRef.current) return;
-    const step = scopedSteps[scopedIdx];
-    const node = displayNodes.get(step.nodeId);
-    if (!node) return;
-    const cw = containerRef.current.clientWidth;
-    const ch = containerRef.current.clientHeight;
-    const nodeCX = node.x + node.w / 2;
-    const nodeCY = node.y + node.h / 2;
-    setView(v => {
-      const screenX = nodeCX * v.scale + v.tx;
-      const screenY = nodeCY * v.scale + v.ty;
-      const marginX = cw * 0.3;
-      const marginY = ch * 0.3;
-      if (screenX < marginX || screenX > cw - marginX || screenY < marginY || screenY > ch - marginY) {
-        return { ...v, tx: cw / 2 - nodeCX * v.scale, ty: ch / 2 - nodeCY * v.scale };
-      }
-      return v;
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inferenceStepIdx, compositeKey]);
-
   // Which nodes in this scope have been executed so far (steps 0..scopedIdx)
   const executedNodeIds = useMemo<Set<string>>(() => {
     if (!scopedSteps || scopedIdx < 0) return new Set();
@@ -270,6 +248,8 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   }, [dispatch]);
 
   const activeNodeId = analysis ? null : activeStep?.nodeId ?? null;
+
+  const activeNode = activeNodeId ? displayNodes.get(activeNodeId) : undefined;
 
   // Edges that carry data for the current step (inputs to active node + outputs from it)
   const activeEdgeIds = useMemo<Set<string>>(() => {
@@ -293,6 +273,24 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
     handleFitView();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, compositeKey, direction, maximized, focus, analyzing]);
+
+  // Follow step changes after fitting the graph. Keep the header of a tall
+  // node in view and leave space for playback below it. Manual pans stay put.
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!activeNode || !el) return;
+    const { clientWidth: width, clientHeight: height } = el;
+    setView(v => {
+      const x = (activeNode.x + activeNode.w / 2) * v.scale;
+      const top = activeNode.y * v.scale;
+      const h = Math.min(activeNode.h * v.scale, height * 0.4);
+      const y = top + h / 2;
+      if (x + v.tx >= width * 0.3 && x + v.tx <= width * 0.7 &&
+          top + v.ty >= 36 && y + v.ty >= height * 0.3 && y + v.ty <= height * 0.65) return v;
+      return { ...v, tx: width / 2 - x, ty: Math.max(36, height * 0.45 - h / 2) - top };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStep, compositeKey, maximized, direction, focus, analyzing]);
 
   // Expand a fitted graph with the canvas. Preserve manual zoom and the center
   // of the viewport when toggling panels or dragging the resize handles.
@@ -329,9 +327,9 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
     });
   }, [selectedNode]);
 
-  const locateRequest = useRef<Selection | null>(null);
+  const locateRequest = useRef<Selection | 'current' | null>(null);
   useLayoutEffect(() => {
-    if (selection && selection === locateRequest.current && selectedNode) {
+    if (selection && selectedNode && (selection === locateRequest.current || locateRequest.current === 'current')) {
       locateRequest.current = null;
       zoomToSelection();
     }
@@ -353,7 +351,7 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
     }
   }, [focusRequest, selection, focus, selectedNode, zoomToSelection]);
 
-  // After a manual pan or zoom, an outline selection can be off-screen.
+  // After a manual pan or zoom, an Inspector selection can be off-screen.
   useEffect(() => {
     if (!selectedNodeId || activeStep || !containerRef.current) return;
     const node = displayNodes.get(selectedNodeId);
@@ -582,6 +580,9 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   const cursor = isNodeDragging ? 'grabbing' : isPanDragging ? 'grabbing' : 'grab';
 
   const nodes = [...displayNodes.values()];
+  const marker = activeNode && containerRef.current && stepLabelPosition(
+    activeNode, nodes, view, containerRef.current.clientWidth, containerRef.current.clientHeight,
+  );
 
   const result = resultsOpen && scopedSteps ? resultStep(scopedSteps, scopedIdx, selectedNodeId) : null;
   const resultNode = result && fullGraph?.nodes.get(result.nodeId)?.modelNode;
@@ -679,15 +680,18 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
             const isInputEdge = activeNodeId ? edge.toId === activeNodeId : false;
             const isOutputEdge = activeNodeId ? edge.fromId === activeNodeId : false;
             const isCompletedEdge = !analysis && !activeNodeId && executedNodeIds.has(edge.fromId);
+            const hovered = hoveredEdgeId === edge.id;
+            const tensor = stepsById.get(edge.fromId)?.outputs[edge.fromPortName] ??
+              stepsById.get(edge.toId)?.inputs[edge.toPortName];
             return (
               <EdgePath
                 key={edge.id}
                 edge={edge}
-                tensor={stepsById.get(edge.fromId)?.outputs[edge.fromPortName] ??
-                  stepsById.get(edge.toId)?.inputs[edge.toPortName]}
+                tensor={hovered && tensor && edge.fields?.length
+                  ? debugColumns(model, compositePath, tensor, edge.valueName, edge.fields) : tensor}
                 nodes={displayNodes}
                 direction={direction}
-                hovered={hoveredEdgeId === edge.id}
+                hovered={hovered}
                 adjacent={edge.fromId === hoveredNodeId || edge.toId === hoveredNodeId}
                 selected={
                   highlights?.edges.has(edge.id) || isActiveEdge ||
@@ -748,6 +752,7 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
             return node ? (
               <StepOverlay
                 step={activeStep}
+                inputEntries={debugInputs(model, compositePath, node.modelNode, activeStep)}
                 node={node}
                 canvasW={(containerRef.current?.clientWidth ?? 800) / view.scale}
                 canvasH={(containerRef.current?.clientHeight ?? 600) / view.scale}
@@ -757,7 +762,16 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
         </g>
       </svg>
 
+      {marker && (
+        <div className="current-step-label" data-side={marker.side} aria-hidden="true"
+          style={{ left: marker.left, top: marker.top, maxWidth: marker.maxWidth }}>
+          Current step
+          {marker.showName && <code>{activeNode.label}</code>}
+        </div>
+      )}
+
       <MiniMap
+        activeNode={activeNode}
         compact={isNarrow}
         nodes={displayNodes}
         edges={graphData.edges}
@@ -788,6 +802,13 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
           onStepOut={stepOut}
           isPlaying={isPlaying}
           onToggle={togglePlayback}
+          onLocate={() => {
+            setIsPlaying(false);
+            setAnalysis(null);
+            setShowScope(false);
+            locateRequest.current = 'current';
+            jump(sequence[position]);
+          }}
           onJump={index => { setIsPlaying(false); jump(sequence[index]); }}
           onClose={() => { setIsPlaying(false); dispatch({ type: 'SET_INFERENCE_STEPS', steps: null }); }}
         />

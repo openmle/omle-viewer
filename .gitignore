@@ -146,3 +146,6 @@ vite.config.ts.timestamp-*
 /python/src/omle_viewer/_version.py
 **/.DS_Store
 __pycache__/
+
+# omle.js: its build output is ignored by the dist pattern above.
+/omle.js/tests/debug_output.txt

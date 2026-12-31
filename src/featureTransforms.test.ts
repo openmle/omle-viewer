@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Node, OMLEModel, SerializedTensor } from '@openmle/omle';
 import { conversionRows, intervalGroups, lookupRows, polynomialTerms, projectionMatrix, projectionRows } from './featureTransforms.ts';
-import { viewerKind } from './modelViewer.ts';
-import type { Cell } from './transformations.ts';
+import { TRANSFORM_TASK, viewerKind } from './modelViewer.ts';
+import { inputSlots, type Cell } from './transformations.ts';
 
 function slots(...values: Cell[]) {
   return values.map((value, index) => ({ index, source: 'X', name: 'x' + index, column: index, value }));
@@ -40,6 +40,30 @@ describe('interval viewers', () => {
 });
 
 describe('imputation and type conversion', () => {
+  it('keeps input names and imputed output fields aligned with their fill values', () => {
+    const node: Node = {
+      name: 'imputer_model', op: 'Imputer',
+      inputs: [{ name: { value: 'capital-gain' } }, { name: { value: 'hours-per-week' } }],
+      outputs: [{ name: 'imputed', field_names: ['capital-gain_imputed', 'hours-per-week_imputed'] }],
+      attributes: [{ name: 'fill_tensor', float64s: [0, 40] }],
+    };
+    const rows = conversionRows({}, node, inputSlots({}, node));
+    expect(rows.map(r => [r.name, r.outputName, r.fill])).toEqual([
+      ['capital-gain', 'capital-gain_imputed', 0],
+      ['hours-per-week', 'hours-per-week_imputed', 40],
+    ]);
+  });
+
+  it('keeps upstream fields when output names are missing or only partially specified', () => {
+    const model: OMLEModel = { nodes: [{ name: 'source', outputs: [{ name: 'X', field_names: ['a', 'b', 'c'] }] }] };
+    const node: Node = { name: 'impute', op: 'Imputer', inputs: [{ name: { value: 'X' } }] };
+    const inputs = inputSlots(model, node);
+    expect(conversionRows(model, node, inputs).map(r => r.name)).toEqual(['a', 'b', 'c']);
+    node.outputs = [{ name: 'result', field_names: ['', 'b_filled'] }];
+    const rows = conversionRows(model, node, inputs);
+    expect(rows.map(r => [r.name, r.outputName])).toEqual([['a', undefined], ['b', 'b_filled'], ['c', undefined]]);
+  });
+
   it('distinguishes a replaced value from an unchanged zero and a partial trace', () => {
     const node = { name: 'impute', attributes: [{ name: 'fill_tensor', float64s: [0, 4, 2] }] };
     const output: SerializedTensor = { dtype: 'FLOAT64', shape: [2, 3], data: [1, 1, 1, 0, 0] };
@@ -106,15 +130,15 @@ describe('polynomial expansion', () => {
 
 describe('component projections', () => {
   const matrix = { tensor: { type: { dtype: 'FLOAT64' as const, shape: [2, 2] }, float64_data: [1, 0, -2, 1] } };
-  const linear: Node = { name: 'project', op: 'Linear', linear: { coefficients: matrix },
+  const linear: Node = { name: 'project', op: 'Linear', linear: { task_type: TRANSFORM_TASK, coefficients: matrix },
     outputs: [{ name: 'z', type: { dtype: 'FLOAT64', shape: [-1, 2] }, field_names: ['a', 'b'] }] };
   it('keeps classifiers, regression outputs and nonidentity links in the linear viewer', () => {
     expect(viewerKind(linear)).toBe('projection');
     for (const task_type of ['MULTICLASS', 'BINARY', 'REGRESSION'] as const) {
       expect(viewerKind({ ...linear, linear: { ...linear.linear!, task_type } })).toBe('linear');
     }
-    expect(viewerKind({ ...linear, linear: { ...linear.linear!, post_transform: 'SOFTMAX' } })).toBe('linear');
-    expect(viewerKind({ ...linear, outputs: [{ ...linear.outputs![0], role: 'PREDICTION' }] })).toBe('linear');
+    // Its task type says it is a transform, not a guess from its outputs.
+    expect(viewerKind({ ...linear, linear: { ...linear.linear!, task_type: undefined } })).toBe('linear');
   });
   it('keeps component labels and leaves uncaptured contributions unavailable', () => {
     const data = projectionMatrix({}, linear)!;

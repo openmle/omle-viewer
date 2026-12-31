@@ -7,15 +7,18 @@ By participating you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## What lives here
 
-An interactive DAG viewer for OMLE models, in two halves:
+An interactive DAG viewer for OMLE models, and the engine it runs on:
 
-- a **Vite/React/TypeScript** app at the repository root, and
+- a **Vite/React/TypeScript** app at the repository root,
 - a **Python package** in `python/` that ships the built viewer and renders it
-  in Jupyter or the browser.
+  in Jupyter or the browser, and
+- **[omle.js](omle.js/)**, the TypeScript engine that loads,
+  validates and runs the models, an npm workspace published on its own as
+  `@openmle/omle` (see [its contributing guide](omle.js/CONTRIBUTING.md)).
 
 The format being visualised is defined in
-[omle](https://github.com/openmle/omle); model parsing in the browser uses
-[omle.js](https://github.com/openmle/omle.js).
+[omle](https://github.com/openmle/omle). The viewer runs against the engine's
+source in `omle.js/`, so a change to both lands, and is tested, in one commit.
 
 ## The build step you cannot skip
 

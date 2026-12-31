@@ -3,15 +3,14 @@ import type { Node, StepSnapshot } from '@openmle/omle';
 import { EULER_GAMMA, type IsolationPath } from '../../../anomalyDetection.ts';
 import { modelEntry } from '../../../modelViewer.ts';
 import { useApp } from '../../../App.tsx';
-import { resolveFeatureContext } from '../../featureContext.ts';
+import { BreakdownHeader, ExplanationList, TreeRow } from './ExplanationParts.tsx';
 import { useDetectorTrace } from '../../views/useDebugRow.ts';
-import { findNodeAtPath } from '../layout.ts';
 import './IsolationForestView.css';
 
 const fmt = (value: number) => String(Number(value.toPrecision(6)));
 
 export function IsolationSteps({ path, names }: { path: IsolationPath; names: string[] }) {
-  return <div className="iso-steps">
+  return <div className="trace-steps">
     {path.splits.map(({ nodeIndex, feature, value, threshold, left }) => {
       const name = names[feature] ?? 'f' + feature;
       const symbol = left ? '≤' : '>';
@@ -20,7 +19,7 @@ export function IsolationSteps({ path, names }: { path: IsolationPath; names: st
       return <div key={nodeIndex} title={name + ' ' + value + ' ' + symbol + ' ' + threshold}>
         <small>#{nodeIndex}</small>
         <span>{name} <code>{close ? value : fmt(value)} {symbol} {close ? threshold : fmt(threshold)}</code></span>
-        <b className={left ? 'iso-left' : 'iso-right'}>{left ? '← Left' : 'Right →'}</b>
+        <b className={left ? 'trace-left' : 'trace-right'}>{left ? '← Left' : 'Right →'}</b>
       </div>;
     })}
     <div className="iso-leaf">
@@ -57,16 +56,14 @@ export function IsolationSummary({ trace, showCalculation = false }: { trace: Tr
   </details>;
 }
 
-export function IsolationForestView({ node, step, scope = [] }: { node: Node; step: StepSnapshot; scope?: string[] }) {
+export function IsolationForestView({ node, step, scope = [], names }: {
+  node: Node; step: StepSnapshot; scope?: string[]; names: string[];
+}) {
   const { state, dispatch } = useApp();
-  const { model, navHistory, navCursor } = state;
+  const { navHistory, navCursor } = state;
   const { trace, index, select } = useDetectorTrace(node, step);
   const [sort, setSort] = useState('order');
   const [collapsed, setCollapsed] = useState<number | null>(null);
-  const [all, setAll] = useState(false);
-  const parent = scope.length && model
-    ? findNodeAtPath(model.nodes ?? [], scope.slice(0, -1), scope[scope.length - 1])?.composite : null;
-  const names = model ? resolveFeatureContext(parent ? { ...model, nodes: parent.nodes } : model, node).names : [];
   const view = navHistory[navCursor].view;
   const viewing = view.kind === 'anomaly_detection' && view.nodeName === node.name &&
     view.compositePath.join('\0') === scope.join('\0');
@@ -75,45 +72,33 @@ export function IsolationForestView({ node, step, scope = [] }: { node: Node; st
     if (!a.path || !b.path) return Number(!!b.path) - Number(!!a.path);
     return (a.path.length - b.path.length) * (sort === 'short' ? 1 : -1);
   });
-  const visible = all ? items : items.slice(0, 8);
-  // Keep the diagram's current tree visible even when the list is collapsed.
-  const current = items.find(item => item.i === index);
-  if (current && !visible.includes(current)) visible.push(current);
-
-  return <div className="iso-explain">
-    <div className="iso-tools">
-      <strong>Tree paths</strong>
+  return <>
+    <BreakdownHeader title="Tree paths">
       {trace && <select value={sort} aria-label="Order isolation trees" onChange={e => setSort(e.target.value)}>
         <option value="order">Tree order</option>
         <option value="short">Shortest paths first</option>
         <option value="long">Longest paths first</option>
       </select>}
-    </div>
+    </BreakdownHeader>
     {!trace ? <p className="iso-note">A complete numeric input row is needed to trace this forest.</p> : <>
       <IsolationSummary trace={trace} />
-      {visible.map(({ path, i }) => {
-        const open = i === index && collapsed !== i;
-        return <div key={i} className="iso-item">
-          <button className="iso-toggle" aria-expanded={open} onClick={() => {
-            setCollapsed(open ? i : null);
-            select(i);
-          }}>
-            <span>{open ? '▾' : '▸'} Tree #{i}</span>
-            {path ? <><span>Length <b title="Adjusted path length">{fmt(path.length)}</b></span>
-              <small>{path.splits.length} splits</small></> : 'Path unavailable'}
-          </button>
-          {open && <>
+      <ExplanationList items={items} label="trees" pinned={items.find(item => item.i === index)}>
+        {({ path, i }) => {
+          const open = i === index && collapsed !== i;
+          return <TreeRow key={i} index={i} open={open} splits={path?.splits.length}
+            summary={path ? <>Length <b title={String(path.length)}>{fmt(path.length)}</b></> : 'Path unavailable'}
+            onToggle={() => {
+              setCollapsed(open ? i : null);
+              select(i);
+            }}>
             {path && <IsolationSteps path={path} names={names} />}
             {!viewing && <button className="iso-open" onClick={() => {
               const entry = modelEntry(node, scope);
               if (entry) dispatch({ type: 'NAV_PUSH', entry });
             }}>View tree #{i} →</button>}
-          </>}
-        </div>;
-      })}
-      {items.length > 8 && <button className="iso-more" onClick={() => setAll(!all)}>
-        {all ? 'Show fewer trees' : 'Show all ' + items.length + ' trees'}
-      </button>}
+          </TreeRow>;
+        }}
+      </ExplanationList>
     </>}
-  </div>;
+  </>;
 }

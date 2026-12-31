@@ -64,6 +64,8 @@ export interface LogEntry extends LogMessage {
 
 export interface AppState extends LayoutPreference {
   model: OMLEModel | null;
+  modelRevision: number;
+  showJsonEditor: boolean;
   fileName: string | null;
   fileSize: number | null;   // bytes; estimated when loaded from pasted JSON
   fileSizeEstimated: boolean;
@@ -95,6 +97,7 @@ export interface AppState extends LayoutPreference {
 export type Action =
   | { type: 'LOAD_MODEL'; model: OMLEModel; fileName: string; validation: ValidationResult; fileSize?: number; fileSizeEstimated?: boolean }
   | { type: 'CLEAR_MODEL' }
+  | { type: 'SET_JSON_EDITOR'; visible: boolean }
   | { type: 'SET_SELECTION'; selection: Selection | null }
   | { type: 'LOCATE'; selection: Selection }
   | { type: 'SET_STEP_SELECTION'; selection: Selection }
@@ -120,7 +123,6 @@ export type Action =
   | { type: 'NAV_FORWARD' }
   | { type: 'NAV_GOTO'; cursor: number }
   | { type: 'SET_PANEL_VISIBLE'; panel: Panel; visible: boolean }
-  | { type: 'RESIZE_SIDEBAR'; width: number }
   | { type: 'SET_BOTTOM_TAB'; tab: BottomTab }
   | { type: 'RESIZE_INSPECTOR'; width: number }
   | { type: 'RESIZE_BOTTOM'; height: number };
@@ -152,6 +154,30 @@ function graphHistory(state: AppState, path: string[]): NavEntry[] {
     label, view: { kind: 'composite', compositePath: path.slice(0, i + 1) },
   }));
   return history;
+}
+
+// Inspector history points to items, not dedicated viewers. Skip all detail
+// levels (including a tree inside an ensemble) without pushing a selection.
+function showSelectionGraph(state: AppState, source: 'locate' | 'history'): AppState {
+  const { selection } = state;
+  const current = state.navHistory[state.navCursor].view;
+  const path = source === 'locate' || (selection && ['node', 'input', 'output', 'feature'].includes(selection.kind))
+    ? selection?.compositePath ?? [] : graphPath(current);
+  const key = path.join('\0');
+  const sameScope = graphPath(current).join('\0') === key;
+  if (sameScope && !('nodeName' in current)) return state;
+
+  // A new search starts a fresh breadcrumb path. Back/Forward can reuse
+  // an existing graph and keep the toolbar's forward history intact.
+  const cursor = source === 'locate' ? -1 : state.navHistory.findIndex(({ view }) =>
+    !('nodeName' in view) && graphPath(view).join('\0') === key);
+  const next = cursor >= 0 ? { ...state, navCursor: cursor }
+    : { ...state, navHistory: graphHistory(state, path), navCursor: path.length };
+  if (sameScope && source === 'history') return next;
+
+  const steps = resolveScopedSteps(state.inferenceSteps, path);
+  const index = selection?.kind === 'node' ? steps?.findIndex(s => s.nodeName === selection.id) : 0;
+  return { ...next, inferenceStepIdx: steps?.length ? Math.max(0, index ?? 0) : -1 };
 }
 
 function selectStep(state: AppState, path: string[], index: number, step: StepSnapshot) {
@@ -214,6 +240,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         model: action.model,
+        modelRevision: state.modelRevision + 1,
+        showJsonEditor: false,
         fileName: action.fileName,
         fileSize: action.fileSize ?? null,
         fileSizeEstimated: action.fileSizeEstimated ?? false,
@@ -236,6 +264,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         model: null,
+        showJsonEditor: false,
         fileName: null,
         fileSize: null,
         fileSizeEstimated: false,
@@ -253,16 +282,12 @@ export function reducer(state: AppState, action: Action): AppState {
         navCursor: 0,
       };
 
+    case 'SET_JSON_EDITOR':
+      return { ...state, showJsonEditor: action.visible };
+
     case 'LOCATE': {
       const selected = reducer(state, { type: 'SET_SELECTION', selection: action.selection });
-      const path = action.selection.compositePath ?? [];
-      const current = state.navHistory[state.navCursor].view;
-      if (current.kind === 'top_graph' && !path.length) return selected;
-      if (current.kind === 'composite' && current.compositePath.join('\0') === path.join('\0')) return selected;
-      const steps = resolveScopedSteps(state.inferenceSteps, path);
-      const index = action.selection.kind === 'node' ? steps?.findIndex(s => s.nodeName === action.selection.id) : 0;
-      return { ...selected, navHistory: graphHistory(state, path), navCursor: path.length,
-        inferenceStepIdx: steps?.length ? Math.max(0, index ?? 0) : -1 };
+      return showSelectionGraph(selected, 'locate');
     }
 
     case 'SET_SELECTION': {
@@ -291,14 +316,12 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     }
 
-    case 'SELECTION_BACK': {
-      const cursor = Math.max(0, state.selectionCursor - 1);
-      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null, selectionFollowsStep: false };
-    }
-
+    case 'SELECTION_BACK':
     case 'SELECTION_FORWARD': {
-      const cursor = Math.min(state.selectionHistory.length - 1, state.selectionCursor + 1);
-      return { ...state, selectionCursor: cursor, selection: state.selectionHistory[cursor] ?? null, selectionFollowsStep: false };
+      const cursor = state.selectionCursor + (action.type === 'SELECTION_BACK' ? -1 : 1);
+      if (cursor < 0 || cursor >= state.selectionHistory.length) return state;
+      const selection = state.selectionHistory[cursor];
+      return showSelectionGraph({ ...state, selectionCursor: cursor, selection, selectionFollowsStep: false }, 'history');
     }
 
     case 'SET_VALIDATION':
@@ -399,9 +422,6 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'SET_BOTTOM_TAB':
       return { ...state, bottomTab: action.tab };
 
-    case 'RESIZE_SIDEBAR':
-      return { ...state, sidebarWidth: panelSize('sidebarWidth', action.width) };
-
     case 'RESIZE_INSPECTOR':
       return { ...state, inspectorWidth: panelSize('inspectorWidth', action.width) };
 
@@ -414,6 +434,8 @@ export function reducer(state: AppState, action: Action): AppState {
 }
 
 export const initialState: AppState = {
+  modelRevision: 0,
+  showJsonEditor: false,
   model: null,
   fileName: null,
   fileSize: null,

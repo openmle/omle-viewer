@@ -80,7 +80,7 @@ interface IconProps {
   nodeColor?: string;
 }
 
-// For use inside React HTML trees (sidebar header, nav items, etc.)
+// For use inside React HTML trees (toolbar, nav items, etc.)
 export function OMLEIconHtml({ size = 20, hexColor = 'var(--t-accent)', nodeColor = 'var(--t-ok)' }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { TensorEntry } from '@openmle/omle';
+import { formatTensorShape } from '../shared/tensorValue.ts';
 
 export function TensorView({ entry }: { entry: TensorEntry }) {
   const [tab, setTab] = useState<'data' | 'raw'>('data');
@@ -11,7 +12,7 @@ export function TensorView({ entry }: { entry: TensorEntry }) {
       <div style={styles.header}>
         <span style={styles.icon}>{sparse ? '⋯' : '▦'}</span>
         <span style={styles.id}>{entry.id}</span>
-        {tensor && <span style={styles.badge}>{shapeStr(tensor.type?.shape ?? [])}</span>}
+        <span style={styles.badge}>{formatTensorShape((tensor ?? sparse)?.type?.shape)}</span>
         {tensor?.type?.dtype && <span style={styles.dtype}>{tensor.type.dtype}</span>}
       </div>
 
@@ -54,7 +55,7 @@ function DenseDataView({ tensor }: { tensor: import('@openmle/omle').Tensor }) {
   return (
     <div>
       <div style={styles.metaRow}>
-        <MetaPill label="Shape" value={shapeStr(shape)} />
+        <MetaPill label="Shape" value={formatTensorShape(tensor.type?.shape)} />
         <MetaPill label="DType" value={dtype} />
         <MetaPill label="Elements" value={String(totalElements)} />
         {tensor.name && <MetaPill label="Name" value={tensor.name} />}
@@ -87,7 +88,7 @@ function SparseDataView({ sparse }: { sparse: import('@openmle/omle').SparseTens
   return (
     <div>
       <div style={styles.metaRow}>
-        <MetaPill label="Shape" value={shapeStr(sparse.type?.shape ?? [])} />
+        <MetaPill label="Shape" value={formatTensorShape(sparse.type?.shape)} />
         <MetaPill label="DType" value={sparse.type?.dtype ?? '—'} />
         {csr && <MetaPill label="NNZ" value={String(csr.indices?.length ?? 0)} />}
       </div>
@@ -164,11 +165,6 @@ function getDenseValues(tensor: import('@openmle/omle').Tensor): DenseValues {
   if (tensor.string_data) return tensor.string_data;
   if (tensor.bool_data) return tensor.bool_data;
   return [];
-}
-
-function shapeStr(shape: number[]): string {
-  if (shape.length === 0) return 'scalar';
-  return `[${shape.map(d => d <= 0 ? 'N' : d).join('×')}]`;
 }
 
 function formatNum(v: number): string {

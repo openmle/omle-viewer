@@ -36,7 +36,7 @@
 .sample-toolbar button:disabled { opacity: .5; cursor: default; }
 .sample-toolbar button:enabled:hover { border-color: var(--t-accent); color: var(--t-accent); }
 .sample-description {
-  max-width: calc(100cqi - 420px);
+  max-width: max(0px, calc(100cqi - 672px));
   color: var(--t-text3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -50,15 +50,16 @@
 
 @container (max-width: 355px) {
   .sample-toolbar button { padding-inline: 4px; }
-  .sample-toolbar .generate-label { display: none; }
 }
 .capture-limit { display: flex; gap: 4px; align-items: center; }
 .capture-limit select {
   color: var(--t-text2); font: inherit; border-radius: 5px; padding: 2px;
   border: 1px solid var(--t-frame); background: var(--t-surface);
 }
-.sample-toolbar:has(.capture-limit) .sample-description { max-width: max(0px, calc(100cqi - 532px)); }
-@container (max-width: 466px) {
-  .sample-toolbar:has(.capture-limit) { flex-wrap: wrap; }
-  .sample-toolbar:has(.capture-limit) .generate-label { display: none; }
+@container (max-width: 690px) {
+  .sample-description { max-width: max(0px, calc(100cqi - 555px)); }
+}
+@container (max-width: 570px) {
+  .sample-toolbar { flex-wrap: wrap; }
+  .sample-toolbar .generate-label { display: none; }
 }

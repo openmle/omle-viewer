@@ -11,10 +11,11 @@ interface Props {
   onToggleGroup: (index: number) => void;
   onToggle: () => void;
   onJump: (index: number) => void;
+  onLocate: () => void;
   onClose: () => void;
 }
 
-export function PlaybackBar({ timeline, stepIdx, parent, onStepOut, isPlaying, onToggleGroup, onToggle, onJump, onClose }: Props) {
+export function PlaybackBar({ timeline, stepIdx, parent, onStepOut, isPlaying, onToggleGroup, onToggle, onJump, onLocate, onClose }: Props) {
   const { stops, markers, groups } = timeline;
   const { step, breakpoint, completed } = stops[stepIdx];
   const last = stops.length - 1;
@@ -89,7 +90,10 @@ export function PlaybackBar({ timeline, stepIdx, parent, onStepOut, isPlaying, o
           <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>}
-      <span className="playback-name" title={step.nodeName}>{step.nodeName}</span>
+      <button type="button" className="playback-name" onClick={onLocate}
+        title={'Locate current step · ' + step.nodeName} aria-label={'Locate current step ' + step.nodeName}>
+        {step.nodeName}
+      </button>
       {!!step.warnings.length && <span style={{ color: 'var(--t-warn)' }}>⚠ {step.warnings.length}</span>}
     </div>
     <button className="playback-close" onClick={onClose} title="Close playback">✕</button>

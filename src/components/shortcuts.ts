@@ -15,7 +15,7 @@ export function shortcutsFor(platform: string) {
   const primary = /^(Mac|iPhone|iPad|iPod)/i.test(platform) ? '⌘' : 'Ctrl+';
   return {
     search: shortcut('Search model', primary + 'K', 'Control+k Meta+k'),
-    sidebar: shortcut('Toggle outline', 'Shift+L', 'Shift+l'),
+    openFile: shortcut('Open model file', primary + 'O', 'Control+o Meta+o'),
     bottom: shortcut('Toggle bottom panel', 'Shift+B', 'Shift+b'),
     inspector: shortcut('Toggle inspector', 'Shift+I', 'Shift+i'),
     maximize: shortcut('Maximize canvas', 'Shift+F', 'Shift+f'),

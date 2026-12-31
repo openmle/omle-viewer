@@ -1,19 +1,25 @@
+import type { NameRef } from '@openmle/omle';
 import { display } from '../calculation.ts';
 import { expandRange } from '../components/graph/layout.ts';
-import { cell, type Cell } from '../transformations.ts';
+import { cell, refCell, refLabel, type Cell } from '../transformations.ts';
 import { parameters, partial, unavailable, type Context, type Report } from './report.ts';
 
 export function aggregation(ctx: Context): Report {
-  const { node, step, slots, row } = ctx;
+  const { model, node, step, slots, row } = ctx;
   const { flag, numbers, number, output, attr } = parameters(ctx);
   const op = node.op;
-  const names = (node.inputs ?? []).flatMap(v => v.range ? expandRange(v.range) : v.name ? [v.name.value] : []);
-  if (!names.length) return unavailable('No input values declared.');
+  // A field reference reads one column of its value.
+  const refs: NameRef[] = (node.inputs ?? []).flatMap(v => v.range ? expandRange(v.range).map(value => ({ value }))
+    : v.name ? [v.name] : []);
+  if (!refs.length) return unavailable('No input values declared.');
   const weights = op === 'MajorityVote' ? [] :
-    op === 'WeightedMedian' || op === 'SoftVote' || op === 'SAMMEVote' ? attr('weights')?.float64s ?? [] : numbers('weights');
+    op === 'WeightedMedian' || op === 'SoftVote' || op === 'SAMMEVote' ? attr('weights')?.float64s ?? attr('weights')?.float32s ?? [] : numbers('weights');
   const widths = new Map<string, number>();
   for (const { source } of slots) widths.set(source, (widths.get(source) ?? 0) + 1);
-  const sources = names.map((key, i) => {
+  const sources = refs.map((ref, i) => {
+    const key = refLabel(ref);
+    if (ref.field)
+      return { key, width: 1, weight: weights[i] ?? 1, at: () => refCell(model, step, ref, row) };
     const tensor = step?.inputs[key];
     const width = tensor ? tensor.shape.slice(1).reduce((a, b) => a * b, 1) : widths.get(key) ?? 1;
     return { key, width, weight: weights[i] ?? 1, at: (j: number) => cell(tensor, row, j) };

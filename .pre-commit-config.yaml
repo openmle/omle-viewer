@@ -1,8 +1,9 @@
 # Optional but recommended:
 #   pip install pre-commit && pre-commit install
 #
-# This repo holds both the Vite/React viewer (root) and the Python package
-# (python/), so both linters run. ESLint uses the repo's own install (npm ci).
+# This repo holds the Vite/React viewer (root), the Python package (python/)
+# and omle.js, each with its own linters. ESLint and tsc use the
+# repo's own install (npm ci at the root).
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -28,14 +29,33 @@ repos:
   - repo: local
     hooks:
       - id: eslint
-        name: eslint
+        name: eslint (viewer)
         entry: npx eslint
         language: system
         types_or: [ts, tsx, javascript]
+        exclude: ^omle\.js/
         pass_filenames: false
+      # npm run typecheck, not tsc alone: it builds omle.js's declarations
+      # first, which the viewer is checked against.
       - id: tsc
-        name: tsc --noEmit
-        entry: npx tsc --noEmit
+        name: tsc --noEmit (viewer)
+        entry: npm run -s typecheck
         language: system
         types_or: [ts, tsx]
+        exclude: ^omle\.js/
+        pass_filenames: false
+      # omle.js runs its own ESLint config and tsconfig, in omle.js/.
+      - id: eslint-omle-js
+        name: eslint (omle.js)
+        entry: npm run -s lint -w @openmle/omle
+        language: system
+        types_or: [ts, tsx, javascript]
+        files: ^omle\.js/
+        pass_filenames: false
+      - id: tsc-omle-js
+        name: tsc --noEmit (omle.js)
+        entry: npm run -s typecheck -w @openmle/omle
+        language: system
+        types_or: [ts, tsx]
+        files: ^omle\.js/
         pass_filenames: false

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Node, OMLEModel } from '@openmle/omle';
-import { modelEntry, viewerTitles, type ViewerKind } from './modelViewer.ts';
+import { modelEntry, nodeSource, TRANSFORM_TASK, viewerTitles, type ViewerKind } from './modelViewer.ts';
 import { resolveFeatureContext } from './components/featureContext.ts';
 import { formatNumber } from './components/shared/formatNumber.ts';
 import { splitCondition } from './components/shared/treeSplit.ts';
@@ -55,7 +55,7 @@ describe('model navigation', () => {
     PolynomialFeatures: { op: 'PolynomialFeatures', domain: 'omle.feature' },
     PCA: { op: 'PCA', domain: 'omle.feature' },
     TruncatedSVD: { op: 'TruncatedSVD', domain: 'omle.feature' },
-    projection: { op: 'Linear', linear: { coefficients: {} }, outputs: [{ name: 'z', role: 'TRANSFORMED_VALUE' }] },
+    projection: { op: 'Linear', linear: { task_type: TRANSFORM_TASK, coefficients: {} }, outputs: [{ name: 'z', role: 'TRANSFORMED_VALUE' }] },
     Derive: { op: 'Derive', domain: 'omle.core' },
     Concat: { op: 'Concat', domain: 'omle.core' },
     TakeSlots: { op: 'TakeSlots', domain: 'omle.core' },
@@ -151,4 +151,28 @@ it('uses the categorical set at the split offset instead of a numeric threshold'
     category_set_offset: [1], category_set_count: [2] }, 0, 0)).toBe('∈ {2, 4}');
   expect(splitCondition({ split_op: ['IS_MISSING'] }, 0, 0)).toBe('is missing');
   expect(splitCondition({ split_op: ['LESS_OR_EQUAL'] }, 0, 1000)).toBe('≤ 1000');
+});
+
+describe('node source', () => {
+  const pca = {
+    name: 'pca_pca', op: 'Linear', domain: 'omle.ml',
+    linear: { task_type: TRANSFORM_TASK, coefficients: {} },
+    metadata: { 'omle.source.framework': 'sklearn', 'omle.source.class': 'sklearn.decomposition.PCA',
+      'omle.source.step': 'pca' },
+  };
+  it('reads omle.source.* and names the class in the viewer label', () => {
+    expect(nodeSource(pca)).toEqual({ framework: 'sklearn', className: 'sklearn.decomposition.PCA',
+      shortName: 'PCA', step: 'pca' });
+    expect(modelEntry(pca)?.label).toBe('Linear transform (PCA) · pca_pca');
+  });
+  it('keeps a framework or class on its own and excludes step-only labels', () => {
+    expect(nodeSource({ name: 'n', metadata: { 'omle.source.framework': 'spark' } })?.framework).toBe('spark');
+    expect(nodeSource({ name: 'n', metadata: { 'omle.source.class': 'org.apache.spark.ml.feature.ImputerModel' } })
+      ?.shortName).toBe('ImputerModel');
+    expect(nodeSource({ name: 'n', metadata: { 'omle.source.step': 'prep' } })).toBeUndefined();
+  });
+  it('is absent without source entries', () => {
+    expect(nodeSource({ name: 'n', metadata: { 'vendor.x': 'y' } })).toBeUndefined();
+    expect(modelEntry({ ...pca, metadata: {} })?.label).toBe('Linear transform · pca_pca');
+  });
 });

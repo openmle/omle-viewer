@@ -6,7 +6,8 @@ const symbols: Record<string, string> = {
   EQUAL: '=', NOT_EQUAL: '≠', IN_SET: '∈', NOT_IN_SET: '∉',
 };
 
-export function splitCondition(tree: Tree | undefined, index: number, threshold?: number, fallbackOp?: string) {
+export function splitCondition(tree: Tree | undefined, index: number, threshold?: number, fallbackOp?: string,
+                               format = formatNumber) {
   const op = tree?.split_op?.[index] ?? fallbackOp ?? 'LESS_THAN';
   if (op === 'IS_MISSING') return 'is missing';
   if (op === 'IN_SET' || op === 'NOT_IN_SET') {
@@ -15,7 +16,7 @@ export function splitCondition(tree: Tree | undefined, index: number, threshold?
     const items = tree?.category_set?.slice(offset, offset + count);
     return symbols[op] + ' ' + (items ? '{' + items.join(', ') + '}' : '?');
   }
-  return (symbols[op] ?? '?') + ' ' + (threshold == null ? '?' : formatNumber(threshold));
+  return (symbols[op] ?? '?') + ' ' + (threshold == null ? '?' : format(threshold));
 }
 
 export function splitFeature(tree: Tree, index: number, names: string[]) {

@@ -1,4 +1,4 @@
-import { expandFeatures, resolve, type Expression, type InputSpec, type Node, type OMLEModel, type TensorType } from '@openmle/omle';
+import { expandFeatures, type Expression, type InputSpec, type Node, type OMLEModel, type TensorType } from '@openmle/omle';
 import { isTransformation, viewerKind } from '../../modelViewer.ts';
 import { encoderGroups, mapSlots } from '../../transformations.ts';
 import { polynomialTerms, projectionMatrix } from '../../featureTransforms.ts';
@@ -72,12 +72,36 @@ function dependencies(model: OMLEModel, node: Node, inputs: Port[]) {
     if (!expr) return;
     function refs(e: Expression): Slot[] {
       if (!e.ref) return (e.apply?.arguments ?? []).flatMap(refs);
+      // Several inputs may read fields of one value: look through all of them.
       const { value, field } = e.ref;
-      const port = inputs.find(p => p.name === value);
-      return port?.slots.filter(s => !field || s.name === field) ?? [];
+      const slots = [...new Set(inputs.filter(p => p.name === value).flatMap(p => p.slots))];
+      return slots.filter(s => !field || s.name === field);
     }
     return [refs(expr)];
   }
+}
+
+// A file need not list its nodes in execution order: each runs once the values
+// it reads exist (a field reference reads its value). Nodes whose inputs never
+// appear keep their place at the end.
+function executionOrder(nodes: Node[], initial: Iterable<string>): Node[] {
+  const available = new Set(initial);
+  const remaining = [...nodes];
+  const ordered: Node[] = [];
+  const reads = (node: Node) => (node.inputs ?? []).flatMap(i =>
+    i.name ? [i.name.value] : i.range ? expandRange(i.range) : []);
+  for (let changed = true; changed && remaining.length;) {
+    changed = false;
+    for (let i = 0; i < remaining.length; i++) {
+      const node = remaining[i];
+      if (!reads(node).every(n => available.has(n))) continue;
+      ordered.push(node);
+      for (const out of node.outputs ?? []) available.add(out.name);
+      remaining.splice(i--, 1);
+      changed = true;
+    }
+  }
+  return [...ordered, ...remaining];
 }
 
 // Feature declarations can be sparse, out of order, or a named range.
@@ -115,15 +139,10 @@ export function buildFeatureIndex(model: OMLEModel): FeatureIndex {
     return { name: input.name, slots };
   });
   const stages: Stage[] = [];
+  // A matrix input's features name its columns, which a node reads by field
+  // (a slot of that name); they are not values of their own.
   function visit(nodes: Node[], path: string[], values: Map<string, Slot[]>) {
-    for (const source of sources) {
-      if (values.get(source.name) !== source.slots) continue;
-      rows.get(source.name)?.forEach((name, i) => {
-        if (source.slots[i] && !values.has(name)) values.set(name, [source.slots[i]]);
-      });
-    }
-    const inputNames = Array.from(values.keys(), name => ({ name }));
-    for (const node of resolve({ nodes, inputs: inputNames }).executionOrder) {
+    for (const node of executionOrder(nodes, values.keys())) {
       const inputs = (node.inputs ?? []).flatMap(input => {
         const refs = input.name ? [input.name] : input.range ? expandRange(input.range).map(value => ({ value, field: '' })) : [];
         return refs.map(({ value: name, field }) => {

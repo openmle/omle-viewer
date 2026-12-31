@@ -61,8 +61,9 @@ describe('feature lineage', () => {
     const graph = buildFeatureIndex({
       inputs: [{ name: 'raw', type: { dtype: 'FLOAT64', shape: [-1, 3] },
         features: [{ range: { prefix: 'x', start: 0, end: 3 } }] }],
-      nodes: [{ name: 'product', op: 'Derive', inputs: inputs('x0', 'x1', 'x2'), attributes: [
-        { name: 'expr', expr: { apply: { function: 'multiply', arguments: [{ ref: { value: 'x0' } }, { ref: { value: 'x2' } }] } } },
+      nodes: [{ name: 'product', op: 'Derive', inputs: ['x0', 'x1', 'x2'].map(field => ({ name: { value: 'raw', field } })), attributes: [
+        { name: 'expr', expr: { apply: { function: 'multiply', arguments: [
+          { ref: { value: 'raw', field: 'x0' } }, { ref: { value: 'raw', field: 'x2' } }] } } },
       ], outputs: [{ name: 'features' }] }, classifier],
     });
     expect(traceFeature(graph, fromModel(0)).sources).toEqual([{ name: 'raw', indices: [0, 2] }]);

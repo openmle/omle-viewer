@@ -17,7 +17,7 @@ export function VerificationIcon({ result }: { result?: CaseResult }) {
 }
 
 export function VerificationView({ index }: { index?: number }) {
-  const { state: { model }, dispatch, verification: { results, running, rerun } } = useApp();
+  const { state: { model }, dispatch, verification: { results, running } } = useApp();
   const cases = model?.verification?.cases;
   if (!cases?.length) return null;
 
@@ -32,21 +32,24 @@ export function VerificationView({ index }: { index?: number }) {
   ].filter(Boolean).join(' · ');
   const summary = selected ? label
     : running ? `Checking ${results.length}/${cases.length} cases…`
-    : counts || `Passed · ${cases.length}/${cases.length} ${cases.length === 1 ? 'case' : 'cases'}`;
+    : counts || `${cases.length}/${cases.length} passed`;
 
-  return (
+  const resultLabel = <span role="status" style={{ color }}>{icon} {summary}</span>;
+  if (index != null) return (
     <div className="runtime-report" data-inspector-section="verification" tabIndex={-1}>
-      <div className="runtime-heading">
-        <span title="Checks the JavaScript runtime against the expected outputs stored in the model">
-          Verification
-        </span>
-        <button disabled={running} onClick={rerun} title="Re-run all verification cases" aria-label="Re-run verification">↻</button>
-      </div>
-      <div className="runtime-status" role="status">
-        <span style={{ color }}>{icon} {summary}</span>
-        {index == null && cases.length > 1 && !running && <Duration ms={totalInferenceMs(results)} total />}
-      </div>
-      {index == null ? cases.map((vc, i) => {
+      <div className="runtime-heading">Verification</div>
+      <div className="runtime-status">{resultLabel}</div>
+      {selected && selected.status !== 'pass' && <CaseDetails index={index} result={selected} />}
+    </div>
+  );
+  return (
+    <details className="runtime-report" data-inspector-section="verification" tabIndex={-1}
+      open={failed + errors > 0}>
+      <summary>Verification{resultLabel}</summary>
+      {cases.length > 1 && !running && (
+        <div className="runtime-row">Total inference time <Duration ms={totalInferenceMs(results)} total /></div>
+      )}
+      {cases.map((vc, i) => {
         const result = results[i];
         const name = vc.description || `Case ${i + 1}`;
         return (
@@ -62,8 +65,8 @@ export function VerificationView({ index }: { index?: number }) {
             {result && result.status !== 'pass' && <CaseDetails index={i} result={result} />}
           </div>
         );
-      }) : selected && selected.status !== 'pass' && <CaseDetails index={index} result={selected} />}
-    </div>
+      })}
+    </details>
   );
 }
 

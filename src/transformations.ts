@@ -1,5 +1,5 @@
-import { Engine, tensorToData } from '@openmle/omle';
-import type { Expression, Node, OMLEModel, SerializedTensor, StepSnapshot } from '@openmle/omle';
+import { Engine, expandFeatures, tensorToData } from '@openmle/omle';
+import type { CompositeNode, Expression, NameRef, Node, OMLEModel, SerializedTensor, StepSnapshot } from '@openmle/omle';
 import { resolveInputGroups } from './components/featureContext.ts';
 import { tvTensor } from './components/shared/tensorValue.ts';
 
@@ -13,7 +13,7 @@ export function attributeValues(model: OMLEModel, node: Node, name: string): Cel
   return attr.ints ?? attr.strings ?? attr.float64s ?? attr.float32s ?? attr.bools?.map(Number) ?? [];
 }
 
-function width(t: SerializedTensor) {
+export function width(t: SerializedTensor) {
   return t.shape.slice(1).reduce((a, b) => a * b, 1);
 }
 
@@ -44,21 +44,71 @@ export interface SourceSlot {
   value: Cell;
 }
 
-export function inputSlots(model: OMLEModel, node: Node, step?: StepSnapshot, row = 0): SourceSlot[] {
+/**
+ * The column a field reference names in its value (format 0.7): its index
+ * among the value's column names, or -1 when it names none or sets no field.
+ */
+export function fieldColumn(model: OMLEModel, ref: NameRef, scope: string[] = []): number {
+  if (!ref.field) return -1;
+  const scopes: CompositeNode[] = [{ nodes: model.nodes }];
+  for (const name of scope) {
+    const parent = scopes[scopes.length - 1].nodes?.find(n => n.name === name)?.composite;
+    if (!parent) return -1;
+    scopes.push(parent);
+  }
+  // An inherited value keeps its columns under the composite's local alias.
+  let value = ref.value;
+  for (const { nodes, input_aliases } of scopes.reverse()) {
+    for (const node of nodes ?? []) {
+      const output = node.outputs?.find(o => o.name === value);
+      if (output) return output.field_names?.indexOf(ref.field) ?? -1;
+    }
+    value = input_aliases?.find(a => a.to_name === value)?.from_name ?? value;
+  }
+  const input = model.inputs?.find(i => i.name === value);
+  const feature = expandFeatures(input?.features ?? []).find(f => f.name === ref.field);
+  return feature ? feature.index ?? 0 : -1;
+}
+
+/** A reference as the viewer shows it: the value, or value.field for one column. */
+export function refLabel(ref: NameRef): string {
+  return ref.field ? `${ref.value}.${ref.field}` : ref.value;
+}
+
+/**
+ * A reference's cell in a step: the value's (at column, for a whole value), or
+ * the field's column of it. A step records a field reference's input as the
+ * whole value it names a column of.
+ */
+export function refCell(model: OMLEModel, step: StepSnapshot | undefined, ref: NameRef, row: number,
+                        column = 0): Cell {
+  const tensor = step?.inputs[ref.value];
+  if (!ref.field) return cell(tensor, row, column);
+  if (tensor && width(tensor) <= 1) return cell(tensor, row, 0);
+  const k = fieldColumn(model, ref);
+  return k < 0 ? undefined : cell(tensor, row, k);
+}
+
+export function inputLayout(model: OMLEModel, node: Node, step?: StepSnapshot, row = 0) {
   const slots: SourceSlot[] = [];
+  const inputGroups: { name: string; start: number; count: number }[] = [];
   for (const { ref, names } of resolveInputGroups(model, node).groups) {
     const tensor = step?.inputs[ref.value];
     const size = tensor && !ref.field && width(tensor) > 0 ? width(tensor) : names.length;
-    const field = ref.field && tensor && width(tensor) > 1
-      ? resolveInputGroups(model, { name: '', inputs: [{ name: { value: ref.value } }] })
-        .groups[0].names.indexOf(ref.field) : 0;
+    // Keep each reference separate, even when a value appears more than once.
+    inputGroups.push({ name: refLabel(ref), start: slots.length, count: size });
+    const field = ref.field && (!tensor || width(tensor) > 1) ? fieldColumn(model, ref) : 0;
     for (let i = 0; i < size; i++) {
       const column = field + i;
       slots.push({ index: slots.length, source: ref.value, column,
         name: names[i] ?? ref.value + '[' + i + ']', value: cell(tensor, row, column) });
     }
   }
-  return slots;
+  return { slots, inputGroups };
+}
+
+export function inputSlots(model: OMLEModel, node: Node, step?: StepSnapshot, row = 0): SourceSlot[] {
+  return inputLayout(model, node, step, row).slots;
 }
 
 export function mapSlots(node: Node, slots: SourceSlot[]) {
@@ -91,8 +141,10 @@ export function scalerRows(model: OMLEModel, node: Node, slots: SourceSlot[]) {
   // Both converters store max − min in data_max, the divisor used by omle.js.
   const scales = attributeValues(model, node, minMax ? 'data_max' : 'scale');
   const range = minMax ? {
-    min: node.attributes?.find(a => a.name === 'feature_range_min')?.f64 ?? 0,
-    max: node.attributes?.find(a => a.name === 'feature_range_max')?.f64 ?? 1,
+    min: node.attributes?.find(a => a.name === 'feature_range_min')?.f64
+      ?? node.attributes?.find(a => a.name === 'feature_range_min')?.f32 ?? 0,
+    max: node.attributes?.find(a => a.name === 'feature_range_max')?.f64
+      ?? node.attributes?.find(a => a.name === 'feature_range_max')?.f32 ?? 1,
   } : undefined;
   const labels = node.outputs?.[0]?.field_names;
   const rows = Array.from({ length: Math.max(slots.length, centers.length, scales.length) }, (_, i) => ({
@@ -152,10 +204,27 @@ export function encoderGroups(model: OMLEModel, node: Node, slots: SourceSlot[])
 
 // Use the same OMLE expression language as inference. Only the root output is
 // captured directly, so intermediate results must be identified as calculated.
-export function expressionValue(expr: Expression, step: StepSnapshot, row: number, column: number): Cell {
-  const inputs = Object.entries(step.inputs);
+export function expressionValue(expr: Expression, step: StepSnapshot, row: number, column: number,
+                                model?: OMLEModel): Cell {
+  // A field reference reads one column of the value: it becomes a reference
+  // to that column's cell, under value.field.
+  const fields = new Map<string, Cell>();
+  const plain = (e: Expression): Expression => {
+    if (e.ref?.field) {
+      const label = refLabel(e.ref);
+      if (!fields.has(label)) fields.set(label, model ? refCell(model, step, e.ref, row) : undefined);
+      return { ref: { value: label } };
+    }
+    return e.apply ? { ...e, apply: { ...e.apply, arguments: (e.apply.arguments ?? []).map(plain) } } : e;
+  };
+  expr = plain(expr);
+  const inputs: Array<[string, SerializedTensor]> = [
+    ...Object.entries(step.inputs),
+    ...[...fields].map(([name, value]): [string, SerializedTensor] =>
+      [name, { dtype: typeof value === 'string' ? 'STRING' : 'FLOAT64', shape: [1], data: [value] } as SerializedTensor]),
+  ];
   const data = Object.fromEntries(inputs.map(([name, t], i) => {
-    const value = cell(t, row, i === 0 ? column : 0);
+    const value = fields.has(name) ? fields.get(name) : cell(t, row, i === 0 ? column : 0);
     return [name, { dtype: t.dtype, shape: [1], data: [value] }];
   }));
   if (inputs.some(([name]) => data[name].data[0] === undefined)) return;

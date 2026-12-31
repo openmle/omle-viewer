@@ -3,7 +3,7 @@ import { capturedBaskets, matchRules, readRules } from './associationRules.ts';
 import { formatExpr } from './components/shared/formatExpr.ts';
 import { conversionRows, intervalGroups, lookupRows, polynomialTerms, projectionMatrix, projectionRows } from './featureTransforms.ts';
 import { viewerKind, isTransformation } from './modelViewer.ts';
-import { attributeValues, categoryIndex, cell, encoderGroups, inputSlots, mapSlots, scalerRows,
+import { attributeValues, categoryIndex, cell, encoderGroups, inputLayout, mapSlots, refCell, scalerRows,
   type SourceSlot } from './transformations.ts';
 import { display, type Formula, type OutputCalculation } from './calculation.ts';
 import { modelCalculations } from './modelExplanation.ts';
@@ -53,7 +53,9 @@ function transformation(model: OMLEModel, node: Node, step: StepSnapshot, row: n
       const first = node.inputs?.[0]?.name?.value;
       return i => {
         if (!expr) return;
-        const formula = formatExpr(expr, name => display(cell(step.inputs[name], row, name === first ? i : 0)));
+        const formula = formatExpr(expr, (name, field) => display(field
+          ? refCell(model, step, { value: name, field }, row)
+          : cell(step.inputs[name], row, name === first ? i : 0)));
         return { feature: formatExpr(expr), formula };
       };
     }
@@ -83,14 +85,12 @@ function transformation(model: OMLEModel, node: Node, step: StepSnapshot, row: n
         return { feature: f.name, formula };
       };
     }
-    case 'Cast':
     case 'Imputer': {
       const fields = conversionRows(model, node, slots, output, row);
       return i => {
         const f = fields[i];
         if (f?.input === undefined) return unavailable;
-        const formula = kind === 'Cast' ? (output?.dtype ?? attr('output_dtype')?.s) + '(' + String(f.input) + ')'
-          : f.missing ? 'Replace ' + display(f.input) + ' with ' + display(f.fill) : 'Keep ' + display(f.input);
+        const formula = f.missing ? 'Replace ' + display(f.input) + ' with ' + display(f.fill) : 'Keep ' + display(f.input);
         return { feature: f.name, formula };
       };
     }
@@ -183,7 +183,7 @@ function transformation(model: OMLEModel, node: Node, step: StepSnapshot, row: n
       const name = attr('thresholds') ? 'thresholds' : 'threshold';
       const thresholds = attributeValues(model, node, name);
       return i => ({ feature: slots[i]?.name,
-        formula: display(slots[i]?.value) + ' > ' + display(thresholds[i] ?? thresholds[0] ?? attr(name)?.f64 ?? 0) + ' ? 1 : 0' });
+        formula: display(slots[i]?.value) + ' > ' + display(thresholds[i] ?? thresholds[0] ?? attr(name)?.f64 ?? attr(name)?.f32 ?? 0) + ' ? 1 : 0' });
     }
     default: return operatorReport({ model, node, slots, step, row }).explain;
   }
@@ -214,9 +214,23 @@ function capturedColumns(t: SerializedTensor, row: number) {
 // describe its provenance, including when the input trace was truncated.
 export function explainOutputs(model: OMLEModel, node: Node, step: StepSnapshot, row: number) {
   const kind = viewerKind(node);
-  const slots = inputSlots(model, node, step, row);
+  const { slots, inputGroups } = inputLayout(model, node, step, row);
   let explain: Formula;
-  if (kind && isTransformation(kind)) explain = transformation(model, node, step, row, slots, kind);
+  if (kind === 'Cast' || ((!node.domain || node.domain === 'omle.core') &&
+      ['Identity', 'SparseToDense', 'DenseToSparse'].includes(node.op ?? ''))) {
+    // These operators pair each output with the corresponding input, in declaration order.
+    const outputs = node.outputs ?? [];
+    explain = (column, name) => {
+      const index = outputs.findIndex(out => out.name === name);
+      const group = inputGroups[index];
+      if (!group || column >= group.count) return unavailable;
+      const slot = slots[group.start + column];
+      if (slot.value === undefined) return unavailable;
+      return { feature: outputs[index].field_names?.[column] ?? slot.name, formula: kind === 'Cast'
+        ? step.outputs[name].dtype + '(' + display(slot.value) + ')'
+        : 'Copy ' + slot.source + '[' + slot.column + '] (' + display(slot.value) + ')' };
+    };
+  } else if (kind && isTransformation(kind)) explain = transformation(model, node, step, row, slots, kind);
   else if (kind === 'association_rules') explain = association(node, step, row);
   else if (node.composite) {
     explain = (column, name) => {

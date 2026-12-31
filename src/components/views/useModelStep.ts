@@ -18,6 +18,6 @@ export function useModelStep() {
     ? debugSelection.row : 0;
   return useMemo(() => {
     if (!step || !node || !model) return;
-    return { ...step, row, explain: rowExplanation(model, node, step, row) };
+    return { ...step, node, row, explain: rowExplanation(model, node, step, row) };
   }, [step, model, node, row]);
 }

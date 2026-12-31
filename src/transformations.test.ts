@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Expression, Node, OMLEModel, StepSnapshot } from '@openmle/omle';
 import { formatExpr } from './components/shared/formatExpr.ts';
 import {
-  categoryIndex, cell, encoderGroups, expressionValue, inputSlots,
-  mapSlots, scalerRows, traceSize,
+  categoryIndex, cell, encoderGroups, expressionValue, fieldColumn, inputLayout, inputSlots,
+  mapSlots, refCell, refLabel, scalerRows, traceSize,
 } from './transformations.ts';
 
 const example: OMLEModel = {
@@ -44,6 +44,34 @@ describe('transformation traces', () => {
     expect(mapping.dropped).toEqual([]);
   });
 
+  it('counts each Concat input separately in static and partially captured views', () => {
+    const node = { name: 'join', op: 'Concat', inputs };
+    const groups = [
+      { name: 'age', start: 0, count: 1 },
+      { name: 'encoded', start: 1, count: 3 },
+    ];
+    expect(inputLayout(example, node).inputGroups).toEqual(groups);
+    const partial = { ...trace, inputs: { ...trace.inputs, encoded: { ...trace.inputs.encoded, data: [1] } } };
+    expect(inputLayout({}, node, partial, 1).inputGroups).toEqual(groups);
+  });
+
+  it('keeps repeated values, individual fields and expanded ranges in Concat input order', () => {
+    const node = { name: 'join', op: 'Concat', inputs: [
+      inputs[1], { name: { value: 'encoded', field: 'green' } }, inputs[1],
+      { range: { prefix: 'x', start: 1, end: 3 } },
+    ] };
+    const { inputGroups, slots } = inputLayout(example, node);
+    expect(inputGroups).toEqual([
+      { name: 'encoded', start: 0, count: 3 },
+      { name: 'encoded.green', start: 3, count: 1 },
+      { name: 'encoded', start: 4, count: 3 },
+      { name: 'x1', start: 7, count: 1 },
+      { name: 'x2', start: 8, count: 1 },
+    ]);
+    expect(slots[3]).toMatchObject({ name: 'green', column: 2 });
+    expect(slots[4]).toMatchObject({ name: 'red', column: 0 });
+  });
+
   it('handles reordered and repeated slots without losing discarded features', () => {
     const node = { name: 'select', op: 'TakeSlots', inputs,
       attributes: [{ name: 'indices', ints: [2, 0, 2] }] };
@@ -75,6 +103,14 @@ describe('transform parameters', () => {
     expect(scaled).toBe(false);
     expect(centered).toBe(true);
     expect(rows[2]).toMatchObject({ center: 0.3, scale: 1, input: 1, name: 'blue' });
+  });
+
+  it('reads a float32 MinMaxScaler feature_range', () => {
+    // Format 0.6.2: a float32 step writes its scalar attributes as f32.
+    const node: Node = { name: 'mm', op: 'MinMaxScaler', inputs, attributes: [
+      { name: 'feature_range_min', f32: -3 }, { name: 'feature_range_max', f32: 7 }] };
+    expect(scalerRows(example, node, inputSlots(example, node, trace, 1)).range)
+      .toEqual({ min: -3, max: 7 });
   });
 
   it('accounts for dropped categories separately for each one-hot input', () => {
@@ -117,4 +153,33 @@ it('calculates nested expressions from the selected row and skips missing input'
   expect(formatExpr(expr)).toBe('(age + 1)');
   expect(expressionValue(expr, trace, 1, 0)).toBe(30);
   expect(expressionValue(expr, trace, 2, 0)).toBeUndefined();
+});
+
+describe('field references', () => {
+  const blue = { value: 'encoded', field: 'blue' };
+
+  it('find the named column and read it from the whole value a step records', () => {
+    expect(fieldColumn(example, blue)).toBe(1);
+    expect(fieldColumn(example, { value: 'encoded', field: 'pink' })).toBe(-1);
+    expect(refLabel(blue)).toBe('encoded.blue');
+    expect(refCell(example, trace, blue, 0)).toBe(0);
+    expect(refCell(example, trace, blue, 1)).toBe(1);
+    expect(refCell(example, trace, { value: 'age' }, 1)).toBe(29);
+  });
+
+  it('evaluate expressions that read a field', () => {
+    const expr: Expression = { apply: { function: 'omle.functions.add', arguments: [
+      { ref: { value: 'age' } }, { ref: blue },
+    ] } };
+    expect(formatExpr(expr)).toBe('(age + encoded.blue)');
+    expect(expressionValue(expr, trace, 1, 0, example)).toBe(30);
+    expect(expressionValue(expr, trace, 0, 0, example)).toBe(18);
+  });
+
+  it('give one slot per field reference, at its column', () => {
+    const node: Node = { name: 'pick', inputs: [{ name: blue }, { name: { value: 'encoded', field: 'green' } }] };
+    const slots = inputSlots(example, node, trace, 1);
+    expect(slots.map(s => [s.source, s.column, s.name, s.value])).toEqual([
+      ['encoded', 1, 'blue', 1], ['encoded', 2, 'green', 0]]);
+  });
 });

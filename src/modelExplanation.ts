@@ -6,10 +6,11 @@ import { attributeValues, cell, type SourceSlot } from './transformations.ts';
 
 // Native explanations describe row zero. Ask the same engine for a single
 // different row only when we have every input. A standalone tree can use
-// the ensemble adapter with a single, unweighted tree.
+// the ensemble adapter with a single, unweighted tree. Linear SVMs use
+// the same coefficient layout and score transform as linear models.
 export function rowExplanation(model: OMLEModel, node: Node, step: StepSnapshot, row: number) {
   if (!row && step.explain) return step.explain;
-  if (!node.tree && !step.explain) return;
+  if (!node.tree && !node.svm?.linear && !step.explain) return;
   if (node.tree?.complex_predicates?.length) return;
   const inputs = Object.entries(step.inputs);
   const data = Object.fromEntries(inputs.map(([name, t]) => {
@@ -19,8 +20,14 @@ export function rowExplanation(model: OMLEModel, node: Node, step: StepSnapshot,
     return [name, { dtype: t.dtype, shape: [1, ...t.shape.slice(1)], data: values }];
   }));
   if (!inputs.length || Object.values(data).some(t => !t)) return;
-  const replay: Node = node.tree ? { ...node, op: 'TreeEnsemble', tree: undefined,
-    tree_ensemble: { trees: [node.tree], task_type: node.tree.task_type, aggregation: 'SUM' } } : node;
+  let replay = node;
+  if (node.tree) {
+    replay = { ...node, op: 'TreeEnsemble', tree: undefined,
+      tree_ensemble: { trees: [node.tree], task_type: node.tree.task_type, aggregation: 'SUM' } };
+  } else if (node.svm?.linear) {
+    replay = { ...node, op: 'Linear', svm: undefined,
+      linear: { ...node.svm.linear, task_type: node.svm.task_type, post_transform: node.svm.post_transform } };
+  }
   try {
     const engine = new Engine({ tensor_entries: model.tensor_entries, nodes: [replay],
       inputs: inputs.map(([name]) => ({ name })), outputs: node.outputs });
@@ -198,7 +205,8 @@ export function modelCalculations(model: OMLEModel, node: Node, step: StepSnapsh
         return { formula: typeof d === 'number' ? display(d) + (d >= 0 ? ' ≥ 0' : ' < 0') : 'Compare decision score with zero' };
       }
       const kernel = node.svm.kernel;
-      const weights = tvFloats(node.svm.linear?.coefficients, model);
+      if (pred && node.svm.linear && node.svm.task_type === 'MULTICLASS') return { formula: 'Highest decision score' };
+      const weights = explain?.type === 'linear' ? null : tvFloats(node.svm.linear?.coefficients, model);
       const terms = weights?.length === slots.length ? slots.map((s, i) =>
         s.name + ' · ' + display(s.value) + ' × ' + display(weights[i])) : undefined;
       const bias = tvFloats(kernel?.intercept ?? node.svm.linear?.intercept, model)?.[column] ?? 0;

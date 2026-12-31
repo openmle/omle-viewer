@@ -40,12 +40,12 @@ function inputMetadata(nodes: Node[], entries: OMLEModel['tensor_entries']) {
       inner.imputed.forEach(name => imputed.add(aliases.get(name) ?? name));
     }
     if (node.op === 'Imputer') {
-      for (const { name } of node.inputs ?? []) if (name) imputed.add(name.value);
+      for (const { name } of node.inputs ?? []) if (name) imputed.add(name.field || name.value);
     }
     if (node.op === 'Derive') {
       const apply = node.attributes?.find(a => a.name === 'expr')?.expr?.apply;
       const args = apply?.arguments ?? [];
-      const name = args[0]?.ref?.value;
+      const name = args[0]?.ref?.field || args[0]?.ref?.value;
       // Statsmodels contrasts use exhaustive key/value pairs without a default.
       if (name && apply?.function === 'omle.functions.map_values' && args.length % 2 === 1) {
         const keys = args.filter((_, i) => i % 2 === 1).map(a => scalarValue(a.literal));

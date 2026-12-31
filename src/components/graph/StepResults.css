@@ -22,6 +22,8 @@
   display: flex;
   flex-direction: column;
   width: clamp(320px, 29%, 420px);
+  /* Keep long results from stretching the graph row and pushing playback off screen. */
+  max-height: 100%;
   background: var(--t-bg);
   border-left: 1px solid var(--t-border);
 }

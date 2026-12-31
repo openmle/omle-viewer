@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { Expression } from '@openmle/omle';
 import { type TransformationKind, viewerTitles } from '../../modelViewer.ts';
 import {
-  categoryIndex, cell, encoderGroups, expressionValue, inputSlots, mapSlots, scalerRows, traceSize,
+  categoryIndex, cell, encoderGroups, expressionValue, inputLayout, mapSlots, refCell, scalerRows, traceSize,
   type Cell, type SourceSlot,
 } from '../../transformations.ts';
 import { formatExpr } from '../shared/formatExpr.ts';
@@ -62,12 +62,12 @@ export function TransformationViewer(props: Props) {
   const step = useModelStep();
   const { captured, partial, rows } = traceSize(step);
   const { row, setRow } = useDebugRow(node, captured);
-  const slots = inputSlots(model, node, step, row);
+  const layout = inputLayout(model, node, step, row);
   const result = node.outputs?.[0];
   const output = result && step?.outputs[result.name];
   const View = views[kind];
   return (
-    <section className="transform" aria-label={viewerTitles[kind]}>
+    <section className="viewer transform" aria-label={viewerTitles[kind]}>
       <ModelHeader kind={kind} badge={node.op ?? kind} facts={[
         ['Node', node.name], ['Output', result?.name],
         ['Width', (output?.shape ?? result?.type?.shape)?.slice(1).join(' × ') || undefined],
@@ -81,7 +81,7 @@ export function TransformationViewer(props: Props) {
         {step.warnings.map((warning, i) => <span role="alert" key={i}>{warning}</span>)}
       </div>}
       <div className="tx-content">
-        <View {...props} step={step} slots={slots} row={row} output={output} />
+        <View {...props} {...layout} step={step} row={row} output={output} />
       </div>
     </section>
   );
@@ -212,29 +212,47 @@ function slotWindow<T>(items: T[], selected: number, render: (item: T) => ReactN
     {start + 120 < items.length && '…'}</>;
 }
 
-function SlotMap({ node, kind, slots, step, output, row }: Trace) {
+function SlotMap({ node, kind, slots, inputGroups, step, output, row }: Trace) {
   const { outputs, dropped } = mapSlots(node, slots);
   const [selected, setSelected] = useState(0);
+  const [input, setInput] = useState(-1);
   const [showDropped, setShowDropped] = useState(false);
-  const picked = outputs[selected] ?? outputs[0];
-  const destinations = new Map<SourceSlot, number>();
-  for (const o of outputs) {
-    if (o.source && !destinations.has(o.source)) destinations.set(o.source, o.index);
-  }
-  const source = picked?.source;
   const take = kind === 'TakeSlots';
+  const group = take ? undefined : inputGroups[input];
+  const visible = group ? outputs.slice(group.start, group.start + group.count) : outputs;
+  const picked = visible[selected - (group?.start ?? 0)] ?? visible[0];
+  const destinations = new Map<SourceSlot, number>();
+  if (take) {
+    for (const o of outputs) {
+      if (o.source && !destinations.has(o.source)) destinations.set(o.source, o.index);
+    }
+  }
+  const inputSlot = (slot?: SourceSlot) => take ? slot?.index : slot?.column;
+  const source = picked?.source;
   if (!outputs.length) return <p className="tx-empty">No slot mapping available.</p>;
   return <>
+    {!take && <div className="tx-blocks" role="group" aria-label="Concat inputs">
+      {inputGroups.map((g, i) => (
+        <button key={i} type="button" aria-pressed={input === i}
+          onClick={() => {
+            setInput(input === i ? -1 : i);
+            if (input !== i) setSelected(g.start);
+          }}>
+          <b>{g.name}</b>
+          <span>{g.count} {g.count === 1 ? 'slot' : 'slots'}</span>
+        </button>
+      ))}
+    </div>}
     <div className="tx-slots">
-      <div className="tx-section">Input slots · {slots.length}
-        {take && <span>{dropped.length} discarded</span>}</div>
-      <div className="tx-strip">
+      {take && <div className="tx-section">Input slots · {slots.length}
+        <span>{dropped.length} discarded</span></div>}
+      {take && <div className="tx-strip">
         {slotWindow(slots, source?.index ?? 0, s => {
           const dest = destinations.get(s);
           return <button key={s.index} disabled={dest === undefined} aria-pressed={s === source}
             title={s.source + ' · ' + s.name} onClick={() => dest !== undefined && setSelected(dest)}>{s.index}</button>;
         })}
-      </div>
+      </div>}
       {picked && <div className="tx-link">
         <div><small>{source ? source.source + ' [' + source.column + ']' : 'Unknown source'}</small>
           <b>{source?.name ?? '—'}</b>{step && <Value value={source?.value} />}</div>
@@ -242,21 +260,21 @@ function SlotMap({ node, kind, slots, step, output, row }: Trace) {
         <div><small>{node.outputs?.[0]?.name} [{picked.index}]</small>
           <b>{picked.name}</b>{step && <Value value={cell(output, row, picked.index)} />}</div>
       </div>}
-      <div className="tx-section">Output slots · {outputs.length}</div>
-      <div className="tx-strip">
+      {take && <div className="tx-section">Output slots · {outputs.length}</div>}
+      {take && <div className="tx-strip">
         {slotWindow(outputs, picked.index, o => <button key={o.index} aria-pressed={o === picked}
           title={o.name} onClick={() => setSelected(o.index)}>{o.index}</button>)}
-      </div>
+      </div>}
     </div>
-    <Results items={showDropped ? dropped.map(s => ({ index: -1, source: s, name: '' })) : outputs}
-      search={o => [o.index, o.name, o.source?.name, o.source?.source, o.source?.index].join(' ')}
+    <Results items={showDropped ? dropped.map(s => ({ index: -1, source: s, name: '' })) : visible}
+      search={o => [o.index, o.name, o.source?.name, o.source?.source, inputSlot(o.source)].join(' ')}
       controls={!!dropped.length && <label><input type="checkbox" checked={showDropped}
         onChange={e => setShowDropped(e.target.checked)} /> Discarded only</label>}>
       {page => <table>
         <thead><tr><th>Input slot</th><th>Source</th><th>Feature</th><th>Output slot</th>
           {step && <th>Value</th>}</tr></thead>
         <tbody>{page.map(o => <tr key={showDropped ? o.source?.index : o.index} className={o === picked ? 'tx-match' : ''}>
-          <td>{o.source?.index ?? '—'}</td><td>{o.source?.source ?? '—'}</td>
+          <td>{inputSlot(o.source) ?? '—'}</td><td>{o.source?.source ?? '—'}</td>
           <td>{o.source?.name ?? '—'}{o.name && o.name !== o.source?.name && <> → {o.name}</>}</td>
           <td>{showDropped ? 'Discarded' : <button aria-pressed={o === picked}
             onClick={() => setSelected(o.index)}>{o.index}</button>}</td>
@@ -267,7 +285,7 @@ function SlotMap({ node, kind, slots, step, output, row }: Trace) {
   </>;
 }
 
-function Derivation({ node, step, output, row }: Trace) {
+function Derivation({ model, node, step, output, row }: Trace) {
   const expr = node.attributes?.find(a => a.name === 'expr')?.expr;
   const [column, setColumn] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<Expression>>(new Set());
@@ -288,9 +306,12 @@ function Derivation({ node, step, output, row }: Trace) {
     }
     const name = part.ref?.value;
     const input = name && step?.inputs[name];
+    // A field reference reads its column of the value; a whole value is read
+    // per column when it is the first input.
     const value = !step ? undefined : root ? cell(output, row, index)
+      : part.ref?.field ? refCell(model, step, part.ref, row)
       : input ? cell(input, row, name === node.inputs?.[0]?.name?.value ? index : 0)
-      : part.apply ? expressionValue(part, step, row, index) : undefined;
+      : part.apply ? expressionValue(part, step, row, index, model) : undefined;
     return <>
       <div className={'tx-term' + (root ? ' tx-result' : '')}>
         <small>{root ? 'Output' : part.apply ? 'Function' : part.ref ? 'Input' : 'Constant'}</small>

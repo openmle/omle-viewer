@@ -66,9 +66,9 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
   }, [data, query, matches, matchedOnly, sort]);
 
   if ('error' in data || !data.rules.length) {
-    return <section className="rules-view" aria-label="Association rules">
+    return <section className="viewer rules-view" aria-label="Association rules">
       <ModelHeader kind="association_rules" facts={[]} />
-      <div className="rules-message" role={'error' in data ? 'alert' : 'status'}>
+      <div className="tx-empty" role={'error' in data ? 'alert' : 'status'}>
         {'error' in data ? data.error : 'This model contains no association rules.'}
       </div>
     </section>;
@@ -80,13 +80,13 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
   const start = current * pageSize;
 
   return (
-    <section className="rules-view" aria-label="Association rules">
+    <section className="viewer rules-view" aria-label="Association rules">
       <ModelHeader kind="association_rules"
         chart={filtered.length > 0 && <RuleChart rules={filtered} scores={data.scores} />} facts={[
         ['Rules', data.rules.length], ['Distinct items', data.itemCount], ['Consequent items', data.consequentCount],
       ]} />
-      <div className="rules-tools">
-        {filtered.length !== data.rules.length && <strong>{filtered.length} of {data.rules.length} rules</strong>}
+      <div className="tx-formula"><code>antecedent ⊆ basket → suggest new items from the consequent</code></div>
+      <div className="tx-tools rules-tools">
         <input type="search" placeholder="Search items…" aria-label="Search items" value={query}
           onChange={e => { setQuery(e.target.value); setPage(0); }} />
         {columns.length > 0 && (
@@ -95,6 +95,12 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
             {columns.map(metric => <option key={metric} value={metric}>{metricLabels[metric]} ↓</option>)}
           </select>
         )}
+        <span role="status">{filtered.length} of {data.rules.length}</span>
+        {pageCount > 1 && <>
+          <button disabled={!current} onClick={() => setPage(current - 1)}>Previous</button>
+          {current + 1} / {pageCount}
+          <button disabled={current + 1 >= pageCount} onClick={() => setPage(current + 1)}>Next</button>
+        </>}
       </div>
       {step && (
         <div className="rules-trace model-debug">
@@ -116,7 +122,7 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
       {input && baskets.length < input.shape[0] && (
         <div className="rules-note">Debug captured {baskets.length} complete rows out of {input.shape[0]}.</div>
       )}
-      <div className="rules-scroll" key={JSON.stringify([current, sort, query, matchedOnly, row])}>
+      <div className="tx-content rules-scroll" key={JSON.stringify([current, sort, query, matchedOnly, row])}>
         <table>
           <thead><tr>
             <th>#</th><th title="All these items must be in the basket">Antecedent</th>
@@ -128,7 +134,7 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
             {filtered.slice(start, start + pageSize).map(rule => {
               const added = matches?.get(rule.index);
               return (
-                <tr key={rule.index} className={added ? 'rules-match' : ''}>
+                <tr key={rule.index} className={added ? 'tx-match rules-match' : ''}>
                   <td>{rule.index + 1}</td>
                   <td><Items values={rule.antecedent} /></td>
                   <td>→</td>
@@ -140,15 +146,8 @@ export function AssociationRulesViewer({ node }: { node: Node }) {
             })}
           </tbody>
         </table>
-        {!filtered.length && <div className="rules-message">No rules match the current filters.</div>}
+        {!filtered.length && <div className="tx-empty">No rules match the current filters.</div>}
       </div>
-      {pageCount > 1 && (
-        <div className="rules-pages">
-          <button disabled={!current} onClick={() => setPage(current - 1)}>Previous</button>
-          Page {current + 1} of {pageCount}
-          <button disabled={current + 1 >= pageCount} onClick={() => setPage(current + 1)}>Next</button>
-        </div>
-      )}
     </section>
   );
 }
