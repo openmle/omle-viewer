@@ -303,6 +303,9 @@ jobs:
           node-version: "20"
           cache: npm
           registry-url: "https://registry.npmjs.org"
+      # The lock file is npm 11's, and Node 20 comes with npm 10, whose npm ci
+      # reads it as out of sync ("Missing: esbuild@... from lock file").
+      - run: npm install -g npm@11
 
       # At the root: it installs both workspaces.
       - run: npm ci
