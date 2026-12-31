@@ -1,18 +1,30 @@
 # OMLE Viewer
 
 [![PyPI](https://img.shields.io/pypi/v/omle-viewer.svg)](https://pypi.org/project/omle-viewer/)
+[![npm](https://img.shields.io/npm/v/@openmle/omle.svg?label=npm%20%40openmle%2Fomle)](https://www.npmjs.com/package/@openmle/omle)
 [![Tests](https://github.com/openmle/omle-viewer/actions/workflows/test.yml/badge.svg)](https://github.com/openmle/omle-viewer/actions/workflows/test.yml)
 
-Fully client-side model inspection and debugging tool for [OMLE](https://github.com/openmle) models. Built on React 18, Vite, and [omle.js](https://github.com/openmle/omle.js).
+Fully client-side model inspection and debugging tool for [OMLE](https://github.com/openmle) models. Built on React 18, Vite, and [omle.js](omle.js/).
 
 No server required — drop a `.json` or `.omle` model file into the browser and explore.
+
+This repository also holds **[omle.js](omle.js/)**, the TypeScript library that
+loads, validates and runs OMLE models in the browser or Node.js, and that the
+viewer is built on. It is published to npm on its own, as
+[`@openmle/omle`](https://www.npmjs.com/package/@openmle/omle):
+
+```bash
+npm install @openmle/omle
+```
+
+See [its README](omle.js/README.md) for the API.
 
 ## Try it without installing
 
 **[Open the viewer &rarr;](https://openmle.github.io/playground/viewer.html)**
 
 The same build, hosted. Nothing is uploaded: the page is self-contained and
-[omle.js](https://github.com/openmle/omle.js) runs the model in your browser.
+[omle.js](omle.js/) runs the model in your browser.
 The [playground page](https://openmle.github.io/playground/) wraps it with a
 short tour of what the viewer can do.
 
@@ -339,10 +351,13 @@ Selecting another sample starts a new comparison. If the initial inputs produce 
 
 ## Developing the viewer
 
-For configurable capture, use an engine that supports `runWithSteps(inputs, { maxTensorElements })`.
-With a sibling checkout of `omle.js`, run `OMLE_JS_LOCAL=1 npm run dev` or
-`OMLE_JS_LOCAL=1 npm run build:singlefile`. Older engines such as `@openmle/omle@0.6.1`
-use a fixed 50-value preview and the viewer hides the capture selector.
+The engine, [omle.js](omle.js/), lives beside the viewer in this repository, as an npm
+workspace: `npm ci` at the root installs both, and the viewer runs against that
+source in `npm run dev`, the tests and both builds, so an engine change shows in
+the viewer at once. `npm run test:engine` runs the engine's own tests, and
+`npm run typecheck` builds the engine's type declarations before checking the
+viewer against them. omle.js is still published to npm as `@openmle/omle`; see
+[its contributing guide](omle.js/CONTRIBUTING.md).
 
 The single-file build also refreshes `python/src/omle_viewer/static/viewer.html`.
 Install the viewer once with `python -m pip install -e ./python` in your development
@@ -407,7 +422,7 @@ In a string input, `null` is a missing value, distinct from `""`:
 { "embarked": ["S", null, ""] }
 ```
 
-The viewer reads OMLE format 0.7 models, through `@openmle/omle` 0.7.x.
+The viewer reads OMLE format 0.7 models, through omle.js 0.7.x.
 
 ## Dependencies
 
@@ -415,7 +430,7 @@ The viewer reads OMLE format 0.7 models, through `@openmle/omle` 0.7.x.
 |---|---|
 | `react` + `react-dom` | UI framework |
 | `vite` + `@vitejs/plugin-react` | Build tool and dev server |
-| `@openmle/omle` | Model IR, validation, engine, and `.omle` binary decoding |
+| `@openmle/omle` ([omle.js](omle.js/), in this repository) | Model IR, validation, engine, and `.omle` binary decoding |
 
 All rendering is pure SVG — no graph-layout or diagramming libraries.
 

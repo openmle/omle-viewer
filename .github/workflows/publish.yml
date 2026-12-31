@@ -1,14 +1,16 @@
 name: Publish
 
-# Publishes omle-viewer to PyPI.
+# Publishes omle-viewer to PyPI, and omle.js to npm as
+# @openmle/omle (the publish-npm job, for a pushed tag only).
 #
 # Two ways to run:
-#   1. Push a version tag  →  builds, verifies, publishes to PyPI.
+#   1. Push a version tag  →  builds, verifies, publishes to PyPI and npm.
 #        git tag v0.1.0 && git push origin v0.1.0
 #   2. Run manually        →  builds, verifies, publishes to TestPyPI
 #        (Actions → Publish → Run workflow)
 #
-# This repo is a monorepo: the Vite/React viewer lives at the root and the
+# This repo is a monorepo: the Vite/React viewer lives at the root, omle.js in
+# omle.js/ (an npm workspace the viewer builds against), and the
 # Python package in python/. The viewer bundle (python/src/omle_viewer/
 # static/viewer.html) is gitignored and therefore absent from a fresh checkout,
 # so the frontend MUST be built before the wheel. A wheel built without it
@@ -250,3 +252,80 @@ jobs:
             -d "{\"event_type\":\"content-updated\",
                  \"client_payload\":{\"source\":\"omle-viewer\",\"ref\":\"${GITHUB_REF_NAME}\"}}"
           echo "Requested a site rebuild for omle-viewer ${GITHUB_REF_NAME}."
+
+  # omle.js to npm as @openmle/omle, from the same tag. Only for a
+  # pushed tag: a manual run is a TestPyPI rehearsal, and npm has no test
+  # registry to send it to. Independent of the jobs above: the viewer bundles
+  # omle.js/ from this checkout, not the npm package.
+  #
+  # Authentication: the NPM_TOKEN secret. --provenance needs package.json's
+  # repository.url to name this repository, which omle.js/package.json does.
+  publish-npm:
+    name: Publish omle.js to npm
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # required for npm provenance
+
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      # The git tag is the single source of truth for the release version.
+      # package.json carries a placeholder (0.0.0-dev) that is never published;
+      # the real version is written into it below, just before `npm publish`.
+      - name: Resolve release version and dist-tag
+        id: release
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VERSION="${TAG#v}"
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a semver release tag (expected vMAJOR.MINOR.PATCH[-prerelease])."
+            exit 1
+          fi
+
+          # Any semver prerelease (0.1.0-rc2, 0.2.0-next.3, ...) ships to 'next',
+          # so it never becomes what a bare `npm install` resolves to.
+          if [[ "$VERSION" == *-* ]]; then
+            DIST_TAG=next
+          else
+            DIST_TAG=latest
+          fi
+
+          echo "version=$VERSION"   >> "$GITHUB_OUTPUT"
+          echo "dist_tag=$DIST_TAG" >> "$GITHUB_OUTPUT"
+          echo "Publishing $VERSION with dist-tag '$DIST_TAG'."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          registry-url: "https://registry.npmjs.org"
+
+      # At the root: it installs both workspaces.
+      - run: npm ci
+      - run: npm run lint
+        working-directory: omle.js
+      - run: npm run typecheck
+        working-directory: omle.js
+      - run: npm test
+        working-directory: omle.js
+      - run: npm run build
+        working-directory: omle.js
+
+      # Runs after the gates so they execute against the committed tree; the
+      # only difference at publish time is the version field. Not committed.
+      - name: Stamp version from tag
+        working-directory: omle.js
+        run: |
+          set -euo pipefail
+          npm version "${{ steps.release.outputs.version }}" \
+            --no-git-tag-version --allow-same-version
+          echo "package.json version is now $(node -p "require('./package.json').version")"
+
+      - run: npm publish --provenance --access public --tag ${{ steps.release.outputs.dist_tag }}
+        working-directory: omle.js
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

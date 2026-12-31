@@ -82,3 +82,81 @@ jobs:
       - name: Test
         working-directory: python
         run: pytest tests/ -v
+
+  # omle.js, the engine the viewer runs on, published to npm as
+  # @openmle/omle. npm ci runs at the root, which installs both workspaces; the
+  # checks are its own, with its own ESLint config and tsconfigs. Node 20 is the
+  # oldest Node it supports; the viewer's jobs use 24.
+  omle-js:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+        working-directory: omle.js
+      - run: npm run typecheck
+        working-directory: omle.js
+      # tsconfig.json covers src/ only, so the tests' own types need a pass of their own.
+      - run: npm run typecheck:tests
+        working-directory: omle.js
+      - run: npm test
+        working-directory: omle.js
+
+  # Converts every model in omle-convert's test suite to .omle and replays each
+  # model's verification cases through omle.js. The unit tests above cover
+  # roughly half the engine; this is what catches an operator the converter
+  # emits that the engine reads differently from the reference runtime.
+  #
+  # omle and omle-convert come from their default branches, so a converter
+  # change that has not merged yet is not tested here; run the same two
+  # commands locally against your checkouts (see omle.js/tools/verify_engine.ts).
+  cross-check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          path: omle-viewer
+      - uses: actions/checkout@v4.2.2
+        with:
+          repository: openmle/omle
+          path: omle
+      - uses: actions/checkout@v4.2.2
+        with:
+          repository: openmle/omle-convert
+          path: omle-convert
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: omle-viewer/package-lock.json
+
+      - name: Install converter
+        run: |
+          pip install -e "./omle-convert[dev]"
+          pip install -e ./omle
+
+      - name: Export converted models
+        working-directory: omle-convert
+        run: pytest tests/ -q -p no:cacheprovider --export-models "$RUNNER_TEMP/models"
+
+      - name: Verify them with omle.js
+        run: |
+          (cd omle-viewer && npm ci)
+          cd omle-viewer/omle.js
+          npm run verify -- --proto ../../omle/protobuf/omle.proto --models-dir "$RUNNER_TEMP/models"

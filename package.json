@@ -4,18 +4,23 @@
   "description": "Client-side model inspection and debugging tool for OMLE",
   "type": "module",
   "private": true,
+  "workspaces": [
+    "omle.js"
+  ],
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "build:singlefile": "tsc --noEmit && vite build --config vite.singlefile.config.ts",
+    "build": "npm run build:engine && tsc && vite build",
+    "build:singlefile": "npm run build:engine && tsc --noEmit && vite build --config vite.singlefile.config.ts",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run build:engine && tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "build:engine": "npm run build -w @openmle/omle",
+    "test:engine": "npm test -w @openmle/omle"
   },
   "dependencies": {
-    "@openmle/omle": "^0.7.0",
+    "@openmle/omle": "0.0.0-dev",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

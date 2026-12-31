@@ -14,6 +14,8 @@ export default tseslint.config(
       'dist-singlefile/**',
       'node_modules/**',
       'python/**',
+      // omle.js has its own ESLint config, run in omle.js/.
+      'omle.js/**',
       '**/*.d.ts',
     ],
   },
