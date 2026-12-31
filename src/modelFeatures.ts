@@ -7,6 +7,8 @@
 
 import type { Feature, OMLEModel } from '@openmle/omle';
 
+export const FEATURE_PREVIEW_SIZE = 10;
+
 export interface ModelFeature {
   feature: Feature;
   /** The input it belongs to. */

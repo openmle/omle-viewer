@@ -6,9 +6,11 @@ import React from 'react';
 import { FONT } from '../typography.ts';
 import type { StepSnapshot, SerializedTensor } from '@openmle/omle';
 import type { GNode } from './layout.ts';
+import { refLabel } from '../../transformations.ts';
 
 interface StepOverlayProps {
   step: StepSnapshot;
+  inputEntries: [string, SerializedTensor][];
   node: GNode;
   canvasW: number;
   canvasH: number;
@@ -19,9 +21,10 @@ const CARD_PAD = 10;
 const ROW_H = 17;
 const _SECTION_H = 16;
 
-export function StepOverlay({ step, node, canvasW, canvasH }: StepOverlayProps) {
-  const inputEntries = Object.entries(step.inputs);
+export function StepOverlay({ step, inputEntries, node, canvasW, canvasH }: StepOverlayProps) {
   const outputEntries = Object.entries(step.outputs);
+  const fields = new Map(node.modelNode?.inputs?.flatMap(({ name }) =>
+    name?.field ? [[refLabel(name), name.field] as const] : []));
   const hasWarnings = step.warnings.length > 0;
 
   // Count rows: section headers + value rows + warning rows
@@ -67,7 +70,7 @@ export function StepOverlay({ step, node, canvasW, canvasH }: StepOverlayProps) 
           <SectionLabel x={cx + CARD_PAD} y={rowY(row)} label="Inputs" />
           {inputEntries.map(([name, t]) => {
             row++;
-            return <TensorRow key={name} x={cx + CARD_PAD} y={rowY(row)} name={name} tensor={t} isOutput={false} />;
+            return <TensorRow key={name} x={cx + CARD_PAD} y={rowY(row)} name={fields.get(name) ?? name} tensor={t} isOutput={false} />;
           })}
           {(() => { row++; return null; })()}
         </>

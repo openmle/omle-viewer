@@ -13,6 +13,20 @@ const step: StepSnapshot = {
 };
 
 describe('debug output explanations', () => {
+  it('pairs each cast or copy output with its own input, even when recorded out of order', () => {
+    const node: Node = { ...base, domain: 'omle.core', op: 'Cast',
+      inputs: [{ name: { value: 'X' } }, { name: { value: 'Z' } }],
+      outputs: [{ name: 'Y' }, { name: 'W' }] };
+    const snapshot = { ...step, inputs: { ...step.inputs, Z: tensor([8, 9]) },
+      outputs: { W: tensor([8, 9]), Y: step.inputs.X } };
+    expect(explainOutputs({}, node, snapshot, 1).map(line => line.formula))
+      .toEqual(['FLOAT64(9)', 'FLOAT64(5)', 'FLOAT64(7)']);
+    for (const op of ['Identity', 'SparseToDense', 'DenseToSparse']) {
+      expect(explainOutputs({}, { ...node, op }, snapshot, 1).map(line => line.formula))
+        .toEqual(['Copy Z[0] (9)', 'Copy X[0] (5)', 'Copy X[1] (7)']);
+    }
+  });
+
   it('matches the engine for fitted scalers, including a constant feature and a custom range', () => {
     const type = { dtype: 'FLOAT64' as const, shape: [-1, 2] };
     const parameter = (name: string, values: number[]) => ({
@@ -104,6 +118,26 @@ describe('debug output explanations', () => {
       expect.stringContaining('argmax(p)'), '1 − sigmoid(3)', 'sigmoid(3)',
     ]);
     expect(rowExplanation(model, node, { ...trace, inputs: { X: { ...step.inputs.X, data: [1, 3, 5] } } }, 1)).toBeUndefined();
+  });
+
+  it('explains linear SVM margins with the same feature products as linear models', () => {
+    const node: Node = { ...base, op: 'SVM', domain: 'omle.ml', svm: {
+      task_type: 'BINARY', linear: {
+        coefficients: { tensor: { type: { dtype: 'FLOAT64', shape: [2] }, float64_data: [2, -1] } },
+        intercept: { tensor: { type: { dtype: 'FLOAT64', shape: [1] }, float64_data: [-1] } },
+      },
+    }, outputs: [{ name: 'label', role: 'PREDICTION' }, { name: 'margin', role: 'SCORE' }] };
+    const model = { inputs: [{ name: 'X' }], nodes: [node], outputs: node.outputs };
+    const trace = new Engine(model).runWithSteps(step.inputs).steps[0];
+    for (const row of [0, 1]) {
+      const explain = rowExplanation(model, node, trace, row);
+      expect(explain).toMatchObject({ type: 'linear', rawScores: [trace.outputs.margin.data?.[row]] });
+      if (explain?.type !== 'linear') throw new Error('Expected linear contributions');
+      const sum = explain.contributions.reduce((n, f) => n + f.contributions[0], explain.intercept[0]);
+      expect(sum).toBe(row ? 2 : -2);
+      expect(explainOutputs(model, node, { ...trace, explain }, row)[1].terms).toBeUndefined();
+    }
+    expect(rowExplanation(model, node, { ...trace, inputs: { X: { ...step.inputs.X, data: [1] } } }, 0)).toBeUndefined();
   });
 
   it('links an isolation score to the offset, decision and classification', () => {

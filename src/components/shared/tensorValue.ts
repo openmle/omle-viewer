@@ -5,6 +5,12 @@
 import { tensorToData } from '@openmle/omle';
 import type { OMLEModel, TensorValue, Tensor } from '@openmle/omle';
 
+export function formatTensorShape(shape?: number[]): string {
+  if (!shape) return '—';
+  if (!shape.length) return 'scalar';
+  return `[${shape.map(d => d <= 0 ? 'N' : d).join('×')}]`;
+}
+
 export function tvTensor(
   tv: TensorValue | null | undefined,
   model: OMLEModel | null | undefined,

@@ -5,6 +5,7 @@ import type { GNode, GEdge } from './layout.ts';
 
 interface MiniMapProps {
   compact: boolean;
+  activeNode?: GNode;
   nodes: Map<string, GNode>;
   edges: GEdge[];
   bbox: { w: number; h: number };
@@ -15,7 +16,7 @@ interface MiniMapProps {
 
 const MAP_PAD = 4;
 
-export function MiniMap({ compact, nodes, bbox, viewport, containerRef, onNavigate }: MiniMapProps) {
+export function MiniMap({ compact, activeNode, nodes, bbox, viewport, containerRef, onNavigate }: MiniMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const MAP_W = compact ? 80 : 160;
   const MAP_H = compact ? 50 : 100;
@@ -94,6 +95,11 @@ export function MiniMap({ compact, nodes, bbox, viewport, containerRef, onNaviga
           strokeWidth={0.8}
           rx={1}
         />
+        {activeNode && (
+          <circle cx={MAP_PAD + (activeNode.x + activeNode.w / 2) * mapScale}
+            cy={MAP_PAD + (activeNode.y + activeNode.h / 2) * mapScale}
+            r={compact ? 3 : 4} fill="var(--t-current-step)" stroke="var(--t-bg)" strokeWidth={1.5} />
+        )}
       </svg>
     </div>
   );

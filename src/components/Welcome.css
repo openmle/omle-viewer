@@ -1,0 +1,236 @@
+.welcome {
+  container: welcome / inline-size;
+  flex: 1;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  color: var(--t-text);
+  font: 14px/1.4 Inter, "Segoe UI", system-ui, sans-serif;
+}
+.welcome-body {
+  max-width: 1100px;
+  margin: auto;
+  padding: clamp(16px, 4cqw, 48px) clamp(14px, 4.5cqw, 46px);
+}
+.welcome :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.welcome svg { flex-shrink: 0; }
+.welcome :is(button:enabled, a):hover { background: var(--t-hover); color: var(--t-accent); }
+.welcome button:disabled { cursor: default; opacity: .5; }
+.welcome-drop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 28px 24px;
+  border: 1.5px dashed color-mix(in srgb, var(--t-accent) 48%, var(--t-frame));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--t-accent-bg) 45%, var(--t-bg));
+}
+.welcome[data-dragging] .welcome-drop {
+  background: var(--t-active);
+  border-color: var(--t-accent);
+}
+.welcome .welcome-pick {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t-text4);
+}
+.welcome .welcome-pick:hover:enabled { background: none; }
+.welcome-pick::after { content: ''; position: absolute; inset: 0; }
+.welcome-actions { position: relative; }
+.welcome-pick svg { width: 34px; height: 34px; color: var(--t-accent); }
+.welcome-pick strong, .examples-heading h2 {
+  display: block;
+  color: var(--t-text);
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -.35px;
+}
+.welcome-actions, .welcome-url, .examples-heading, .examples-pager, .examples-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.welcome-actions button, .welcome-url button, .welcome-url input, .examples select, .examples-pager button {
+  border: 1px solid var(--t-frame);
+  border-radius: 6px;
+  background: var(--t-bg);
+  color: var(--t-text2);
+  font-weight: 500;
+  min-height: 36px;
+  padding: 7px 12px;
+}
+.welcome .welcome-primary {
+  color: var(--t-on-accent);
+  border-color: var(--t-accent);
+  background: var(--t-accent);
+}
+.welcome .welcome-primary:hover:enabled {
+  color: var(--t-on-accent);
+  background: var(--t-accent2);
+}
+.welcome-url { margin-top: 12px; }
+.welcome-url input { flex: 1 1 200px; min-width: 0; background: var(--t-input); }
+.examples-heading { position: relative; margin: 28px 0 15px; }
+.examples-heading > span {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--t-chip);
+  color: var(--t-text3);
+}
+.examples-heading a { margin-left: auto; color: var(--t-text3); font-size: 12px; text-decoration: none; }
+.examples-heading a:hover { text-decoration: underline; }
+.examples-heading svg { width: 14px; height: 14px; }
+.examples-refresh { position: relative; display: flex; }
+.examples-refresh button { padding: 4px; color: var(--t-accent); font-size: 12px; gap: 4px; }
+.examples-refresh [role="tooltip"] {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  padding: 8px 10px;
+  border: 1px solid var(--t-frame);
+  border-radius: 6px;
+  background: var(--t-surface);
+  color: var(--t-text);
+  box-shadow: 0 3px 12px var(--t-node-shadow);
+  font-size: 12px;
+}
+@container welcome (max-width: 560px) {
+  .examples-refresh { position: static; }
+  .examples-refresh [role="tooltip"] { max-width: 100%; }
+}
+.examples {
+  display: grid;
+  grid-template-columns: minmax(196px, 23%) minmax(0, 1fr);
+  gap: 20px;
+}
+.examples nav { border-right: 1px solid var(--t-line); padding-right: 14px; }
+.examples nav button {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  text-align: left;
+  margin-bottom: 3px;
+  color: var(--t-text3);
+  overflow-wrap: anywhere;
+}
+.examples nav button[aria-current=true] {
+  background: var(--t-accent-bg);
+  color: var(--t-accent);
+  font-weight: 600;
+}
+.examples nav button span { font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.examples select { display: none; width: 100%; font-family: inherit; }
+.examples-label { font-size: 12px; color: var(--t-text4); font-weight: 550; padding: 6px 10px 10px; }
+.examples-page { display: grid; grid-template-columns: minmax(0, 1fr); }
+.examples-columns, .examples .examples-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(86px, .72fr) 70px 65px;
+  align-items: center;
+  gap: 12px;
+}
+.examples .examples-row {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: 48px;
+  border-top: 1px solid var(--t-line);
+  padding: 0 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.examples-row .examples-dataset, .examples-framework { color: var(--t-text3); }
+.examples-row .examples-model { font-weight: 550; display: flex; align-items: center; gap: 8px; }
+.examples-model > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 16px;
+  height: 16px;
+  color: var(--t-accent);
+  font-size: 16px;
+  line-height: 1;
+}
+.examples-framework { font-size: 12px; }
+.examples-links { display: contents; }
+.examples-links :is(button, a) { gap: 5px; color: var(--t-accent); font-weight: 550; }
+.examples-links button { justify-content: flex-end; }
+/* Keep the row clickable, with a separate keyboard and pointer target for the notebook. */
+.examples-links button::after { content: ''; position: absolute; inset: 0; }
+.examples-row:has(button:enabled:hover) { background: var(--t-hover); }
+.examples-links a {
+  position: relative;
+  z-index: 1;
+  min-height: 32px;
+  justify-content: flex-start;
+  text-decoration: none;
+}
+.examples-links a:hover { text-decoration: underline; }
+.examples-links a svg { width: 14px; height: 14px; }
+.examples-links a span:last-of-type { display: none; }
+.examples-pager {
+  justify-content: flex-end;
+  padding-top: 11px;
+  border-top: 1px solid var(--t-line);
+  font-size: 12px;
+  color: var(--t-text3);
+  font-variant-numeric: tabular-nums;
+}
+.examples-pager span { margin-right: 6px; }
+.examples-pager button { min-height: 28px; width: 28px; padding: 0; }
+.examples-note { margin-top: 12px; color: var(--t-text4); font-size: 12px; overflow-wrap: anywhere; }
+.examples-note button { color: var(--t-accent); padding: 4px; font-size: inherit; }
+@container welcome (max-width: 1000px) {
+  .examples-columns, .examples .examples-row { column-gap: 8px; }
+}
+@container welcome (max-width: 940px) {
+  .examples { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .examples nav { border: none; padding: 0; }
+  .examples nav :is(.examples-label, button) { display: none; }
+  .examples select { display: block; }
+  .welcome-drop { padding: 22px 15px; flex-direction: column; }
+  .welcome-actions { justify-content: center; }
+}
+@container welcome (max-width: 710px) {
+  .examples-heading { margin: 21px 0 12px; }
+  .examples-heading a { margin-left: 0; }
+  .examples-columns { display: none; }
+  .examples .examples-row { grid-template-columns: minmax(0, 1fr) 84px; gap: 4px; padding-inline: 5px; }
+  .examples-model { grid-area: 1 / 1; }
+  .examples-links { display: grid; grid-area: 1 / 2 / 4 / 3; }
+  .examples-links :is(button, a) { min-height: 44px; justify-content: flex-end; }
+  .examples-links a span:first-of-type { display: none; }
+  .examples-links a span:last-of-type { display: inline; }
+  .examples-dataset, .examples-framework { padding-left: 24px; font-size: 12px; }
+  .welcome-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .welcome-actions button { padding: 8px 3px; font-size: 12px; gap: 4px; }
+  .welcome-actions .welcome-primary { grid-column: 1 / -1; }
+  .welcome-drop { padding: 18px 9px; }
+  .welcome-pick strong { font-size: 16px; }
+  .welcome-url input { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .welcome :is(button, select) { min-height: 44px; min-width: 44px; }
+  .welcome :is(select, input) { font-size: 16px; }
+}

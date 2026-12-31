@@ -70,6 +70,8 @@ export interface GEdge {
   toId: string;
   toPortName: string;
   valueName: string;
+  /** The columns the target reads by field, when it reads the value only that way. */
+  fields?: string[];
   type?: TensorType;
   measureLevel?: MeasureLevel;
   role?: OutputRole;
@@ -90,6 +92,42 @@ export interface GraphData {
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
+
+type CardBounds = Pick<GNode, 'x' | 'y' | 'w' | 'h'>;
+
+// The label stays at screen size when zoomed out. Look for a clear spot
+// beside the current node before drawing over a neighboring card.
+export function stepLabelPosition(
+  node: CardBounds, nodes: CardBounds[], view: { tx: number; ty: number; scale: number },
+  width: number, height: number,
+) {
+  const { tx, ty, scale } = view;
+  const left = tx + (node.x + node.w / 2) * scale;
+  const top = ty + node.y * scale;
+  const bottom = top + node.h * scale;
+  const fits = (x: number, y: number, w: number, h: number) =>
+    x >= 0 && x + w <= width && y >= 0 && y + h <= height &&
+    !nodes.some(n => n !== node &&
+      tx + n.x * scale < x + w && tx + (n.x + n.w) * scale > x &&
+      ty + n.y * scale < y + h && ty + (n.y + n.h) * scale > y);
+
+  const compact = 110;
+  const room = 36; // label, pointer and clearance
+  const wide = Math.min(380, 2 * Math.min(left - 6, width - left - 6));
+  for (const span of scale < 0.7 && wide >= 180 ? [wide, compact] : [compact]) {
+    const label = { left, maxWidth: span, showName: span > compact };
+    if (fits(left - span / 2, top - room, span, room)) return { ...label, top, side: 'above' };
+    if (fits(left - span / 2, bottom, span, room)) return { ...label, top: bottom, side: 'below' };
+  }
+
+  const middle = (top + bottom) / 2;
+  const right = tx + (node.x + node.w) * scale;
+  const start = tx + node.x * scale;
+  const label = { maxWidth: compact, showName: false };
+  if (fits(right, middle - 14, compact + 8, 28)) return { ...label, left: right, top: middle, side: 'right' };
+  if (fits(start - compact - 8, middle - 14, compact + 8, 28)) return { ...label, left: start, top: middle, side: 'left' };
+  return top < room ? { ...label, left, top: bottom, side: 'below' } : { ...label, left, top, side: 'above' };
+}
 
 export function graphView(bbox: GraphData['bbox'], width: number, height: number) {
   // The bounding box already includes layout padding. Fit the actual cards
@@ -266,6 +304,14 @@ function buildModelGraph(
   for (const node of model.nodes ?? []) {
     const toId = `node:${node.name}`;
     const inputNames = expandInputs(node.inputs ?? []);
+    // Columns read by field (format 0.7), by value; a whole-value read clears them.
+    const fieldsOf = new Map<string, string[] | null>();
+    for (const inp of node.inputs ?? []) {
+      if (!inp.name) continue;
+      const prior = fieldsOf.get(inp.name.value);
+      if (!inp.name.field || prior === null) fieldsOf.set(inp.name.value, null);
+      else fieldsOf.set(inp.name.value, [...(prior ?? []), inp.name.field]);
+    }
     const seen = new Set<string>();
     for (const name of inputNames) {
       const fromId = producers.get(name);
@@ -278,6 +324,7 @@ function buildModelGraph(
       edges.push({
         id: key, fromId, fromPortName: name, toId, toPortName: name,
         valueName: name, type: port?.type, measureLevel: port?.measure_level, role: port?.role,
+        ...(fieldsOf.get(name) ? { fields: fieldsOf.get(name)! } : {}),
       });
     }
   }
@@ -496,16 +543,7 @@ function buildScopeSteps(model: OMLEModel, _producers: Map<string, string>): Sco
   cumulative.push(...inputNames);
   steps.push({ label: 'Model inputs', nodeId: null, addedNames: [...inputNames], allNames: [...cumulative] });
 
-  // Schema features
-  const featureNames: string[] = [];
-  for (const { feature: feat } of modelFeatures(model)) {
-    const names = feat.name ? [feat.name] : feat.range ? expandRange(feat.range) : [];
-    for (const n of names) if (!cumulative.includes(n)) featureNames.push(n);
-  }
-  if (featureNames.length > 0) {
-    cumulative.push(...featureNames);
-    steps.push({ label: 'Schema features', nodeId: null, addedNames: featureNames, allNames: [...cumulative] });
-  }
+  // Features add no names: a matrix input's features name its columns, read by field.
 
   for (const node of model.nodes ?? []) {
     const outNames = (node.outputs ?? []).map(o => o.name);

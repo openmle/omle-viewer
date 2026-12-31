@@ -28,6 +28,7 @@ export function Conversion(trace: Trace) {
   const [only, setOnly] = useState(false);
   const impute = kind === 'Imputer';
   const fields = conversionRows(model, node, slots, output, row);
+  const showOutputFeature = impute && fields.some(f => f.outputName);
   const changed = fields.filter(f => f.changed && (!impute || f.missing));
   const { from, to, trace: recorded } = typePair(trace);
   const rule = to === 'FLOAT32' ? 'Round to float32 precision'
@@ -39,15 +40,18 @@ export function Conversion(trace: Trace) {
         : <><code>{from} → {to}</code><span>{rule}</span>
           {recorded}</>}
     </div>
-    <Results items={step && only ? changed : fields} search={f => f.index + ' ' + f.name}
+    <Results items={step && only ? changed : fields} search={f => [f.index, f.name, f.outputName].join(' ')}
       controls={step && <label><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />
         {impute ? 'Replaced' : 'Changed'} only ({changed.length})</label>}>
       {page => <table>
-        <thead><tr><th>#</th><th>Feature</th>{impute && <th>Fill value</th>}
-          {step ? <><th>Input</th><th>Output</th><th>Status</th></>
+        <thead><tr><th>#</th><th>{impute ? 'Input feature' : 'Feature'}</th>
+          {showOutputFeature && <th>Output feature</th>}
+          {impute && <th>Fill value</th>}
+          {step ? <><th>{impute ? 'Input value' : 'Input'}</th><th>{impute ? 'Output value' : 'Output'}</th><th>Status</th></>
             : !impute && <><th>Input type</th><th>Output type</th></>}</tr></thead>
         <tbody>{page.map(f => <tr key={f.index} className={f.changed ? 'tx-match' : ''}>
           <td>{f.index}</td><td>{f.name}</td>
+          {showOutputFeature && <td>{f.outputName ?? '—'}</td>}
           {impute && <td className="tx-highlight"><Value value={f.fill} /></td>}
           {step ? <>
             <td><code>{exact(f.input)}</code></td><td><code>{exact(f.result)}</code></td>

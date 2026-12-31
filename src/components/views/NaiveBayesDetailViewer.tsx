@@ -5,7 +5,11 @@ import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // Naive Bayes detail viewer.
 // Shows class log-priors and per-feature parameters for all four NB variants.
 
-import React from 'react';
+import { useState } from 'react';
+import { Distribution, Results, Value } from './ViewerControls.tsx';
+import { ModelFeature } from './ModelFeature.tsx';
+import { categoryRanges } from './modelData.ts';
+import { useModelStep } from './useModelStep.ts';
 import type { NaiveBayes } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
 import { tvFloats, tvShape } from '../shared/tensorValue.ts';
@@ -49,17 +53,19 @@ export function NaiveBayesDetailViewer({ nb, featureNames = [], featureTooltips,
   // Categorical
   const cat     = nb.categorical;
   const catLP   = tvFloats(cat?.category_log_prob, model);
-  const catOff  = cat?.category_offset ?? [];
-  const catCnt  = cat?.category_count ?? [];
-  const nFeatC  = catOff.length > 0 ? catOff.length - 1 : catCnt.length;
-
-  const nFeatures = nb.gaussian ? nFeatG : nb.categorical ? nFeatC : nFeatF;
-
-  const fname = (fi: number) => featureNames[fi] ?? `f${fi}`;
-  const ftip  = (fi: number) => featureTooltips?.[fi] ?? fname(fi);
+  const stride = catLP && nClasses ? catLP.length / nClasses : 0;
+  const ranges = cat ? categoryRanges(cat, stride) : [];
+  const nFeatures = gauss ? nFeatG : cat ? ranges.length : nFeatF;
+  const [target, setTarget] = useState('');
+  const step = useModelStep();
+  const explain = step?.explain?.type === 'naive_bayes' ? step.explain : undefined;
+  const inputs = new Map(explain?.featureContributions.map(c => [c.featureIndex, c]));
+  const classes = target === '' ? Array.from({ length: nClasses }, (_, c) => c) : [Number(target)];
+  const rows = Array.from({ length: nFeatures }, (_, i) => ({ i, name: featureNames[i] ?? 'f' + i }));
+  const available = nClasses && nFeatures && (gauss ? gMeans && gVars : cat ? catLP : flpData);
 
   return (
-    <div style={s.root}>
+    <section className="viewer" aria-label="Naive Bayes">
       <ModelHeader kind="naive_bayes"
         chart={gMeans && gVars && nFeatG > 0
           ? <GaussianChart means={gMeans} variances={gVars} width={nFeatG} names={featureNames} />
@@ -74,161 +80,42 @@ export function NaiveBayesDetailViewer({ nb, featureNames = [], featureTooltips,
           ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
         ]} />
 
-      {/* Class log-priors */}
-      {priorData && priorData.length > 0 && (
-        <div style={s.priorsBar}>
-          <span style={s.priorsLabel}>Class log-priors</span>
-          {priorData.map((lp, ci) => (
-            <span key={ci} style={s.priorChip}>
-              <span style={s.priorClass}>c{ci}</span>
-              {fmt(lp)}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div style={s.tableWrap}>
-        {/* ── Gaussian ── */}
-        {nb.gaussian && gMeans && gVars && nFeatG > 0 && (
-          <table style={s.table}>
-            <thead>
-              <tr>
-                <th style={{ ...s.th, ...s.colFeature }}>Feature</th>
-                {Array.from({ length: nClasses }, (_, ci) => (
-                  <React.Fragment key={ci}>
-                    <th style={{ ...s.th, ...s.colVal }}>c{ci} mean</th>
-                    <th style={{ ...s.th, ...s.colVal }}>c{ci} var</th>
-                  </React.Fragment>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: nFeatG }, (_, fi) => (
-                <tr key={fi} style={{ background: fi % 2 === 1 ? 'var(--t-hover)' : 'transparent' }}>
-                  <td style={{ ...s.td, ...s.colFeature }} title={ftip(fi)}>{fname(fi)}</td>
-                  {Array.from({ length: nClasses }, (_, ci) => (
-                    <React.Fragment key={ci}>
-                      <td style={{ ...s.td, ...s.colVal }}>{fmt(gMeans[ci * nFeatG + fi] ?? 0)}</td>
-                      <td style={{ ...s.td, ...s.colVal, color: 'var(--t-text3)' }}>{fmt(gVars[ci * nFeatG + fi] ?? 0)}</td>
-                    </React.Fragment>
-                  ))}
+      <div className="tx-content">
+        <div className="tx-formula"><code>class log score = log prior + Σ(feature log likelihood)</code></div>
+        {priorData && <Distribution title="Class priors" items={priorData.map((lp, i) => ({
+          label: 'Class ' + i, detail: 'log ' + fmt(lp), value: Math.exp(lp),
+        }))} />}
+        {available ? <Results items={rows} search={r => r.i + ' ' + r.name} label="Search features"
+          controls={<select aria-label="Output class" value={target} onChange={e => setTarget(e.target.value)}>
+            <option value="">All classes</option>
+            {priorData?.map((_, c) => <option value={c} key={c}>Class {c}</option>)}
+          </select>}>
+          {page => <table aria-label="Class parameters">
+            <thead><tr><th>#</th><th>Feature</th>{cat && <th>Category</th>}
+              {explain && <th className="numeric">Input</th>}
+              {classes.flatMap(c => (gauss ? ['mean', 'variance'] : ['log p']).map(label =>
+                <th className="numeric" key={c + label}>Class {c} {label}</th>))}
+            </tr></thead>
+            <tbody>{page.flatMap(({ i, name }) => {
+              const input = inputs.get(i)?.value;
+              return Array.from({ length: ranges[i]?.count ?? 1 }, (_, k) => (
+                <tr key={i + '-' + k}>
+                  <td className="model-index">{i}</td>
+                  <ModelFeature index={i} name={name} tip={featureTooltips?.[i]} />
+                  {cat && <td>{k}</td>}
+                  {explain && <td className="numeric tx-highlight"><Value value={input} /></td>}
+                  {classes.flatMap(c => {
+                    const j = c * nFeatures + i;
+                    const values = gauss ? [gMeans?.[j], gVars?.[j]]
+                      : [cat ? catLP?.[c * stride + ranges[i].start + k] : flpData?.[j]];
+                    return values.map((value, idx) => <td key={c + '-' + idx} className="numeric"><Value value={value} /></td>);
+                  })}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-
-        {/* ── Multinomial / Bernoulli ── */}
-        {(nb.multinomial || nb.bernoulli) && flpData && nFeatF > 0 && (
-          <table style={s.table}>
-            <thead>
-              <tr>
-                <th style={{ ...s.th, ...s.colFeature }}>Feature</th>
-                {Array.from({ length: nClasses }, (_, ci) => (
-                  <th key={ci} style={{ ...s.th, ...s.colVal }}>c{ci} log-p</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: nFeatF }, (_, fi) => (
-                <tr key={fi} style={{ background: fi % 2 === 1 ? 'var(--t-hover)' : 'transparent' }}>
-                  <td style={{ ...s.td, ...s.colFeature }} title={ftip(fi)}>{fname(fi)}</td>
-                  {Array.from({ length: nClasses }, (_, ci) => (
-                    <td key={ci} style={{ ...s.td, ...s.colVal }}>
-                      {fmt(flpData[ci * nFeatF + fi] ?? 0)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-
-        {/* ── Categorical ── */}
-        {nb.categorical && catLP && nFeatC > 0 && (
-          <table style={s.table}>
-            <thead>
-              <tr>
-                <th style={{ ...s.th, ...s.colFeature }}>Feature / Category</th>
-                {Array.from({ length: nClasses }, (_, ci) => (
-                  <th key={ci} style={{ ...s.th, ...s.colVal }}>c{ci} log-p</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from({ length: nFeatC }, (_, fi) => {
-                const start = catOff[fi] ?? 0;
-                const count = catCnt[fi] ?? (catOff[fi + 1] !== undefined ? catOff[fi + 1] - start : 0);
-                return (
-                  <React.Fragment key={fi}>
-                    <tr style={{ background: 'var(--t-surface2)' }}>
-                      <td colSpan={1 + nClasses} style={{ ...s.td, ...s.catHeader }} title={ftip(fi)}>
-                        {fname(fi)}
-                        <span style={s.catCount}>{count} categories</span>
-                      </td>
-                    </tr>
-                    {Array.from({ length: count }, (_, catIdx) => {
-                      const absIdx = start + catIdx;
-                      return (
-                        <tr key={catIdx} style={{ background: catIdx % 2 === 0 ? 'var(--t-hover)' : 'transparent' }}>
-                          <td style={{ ...s.td, ...s.colFeature, paddingLeft: 24, color: 'var(--t-text3)' }}>
-                            val {catIdx}
-                          </td>
-                          {Array.from({ length: nClasses }, (_, ci) => (
-                            <td key={ci} style={{ ...s.td, ...s.colVal }}>
-                              {fmt(catLP[ci * (catLP.length / nClasses) + absIdx] ?? 0)}
-                            </td>
-                          ))}
-                        </tr>
-                      );
-                    })}
-                  </React.Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-
-        {nFeatures === 0 && (
-          <div style={s.noData}>No parameter tensors embedded in model.</div>
-        )}
+              ));
+            })}</tbody>
+          </table>}
+        </Results> : <p className="tx-empty">Feature parameters unavailable.</p>}
       </div>
-    </div>
+    </section>
   );
 }
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const s: Record<string, React.CSSProperties> = {
-  root: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-canvas)' },
-
-
-  priorsBar: {
-    display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', flexWrap: 'wrap',
-    background: 'var(--t-surface)', borderBottom: '1px solid var(--t-border)', flexShrink: 0,
-  },
-  priorsLabel: { fontSize: 10, color: 'var(--t-text4)', marginRight: 4 },
-  priorChip: {
-    fontSize: 10, fontFamily: 'monospace', color: 'var(--t-text2)',
-    background: 'var(--t-chip)', border: '1px solid var(--t-trim)', borderRadius: 4, padding: '1px 6px',
-    display: 'flex', gap: 5, alignItems: 'center',
-  },
-  priorClass: { color: 'var(--t-text4)', fontSize: 9 },
-
-  tableWrap: { flex: 1, overflowY: 'auto', overflowX: 'auto' },
-  table: { width: '100%', borderCollapse: 'collapse', fontSize: 11 },
-  th: {
-    position: 'sticky', top: 0, background: 'var(--t-surface2)',
-    borderBottom: '1px solid var(--t-frame)', padding: '5px 8px',
-    fontSize: 9, color: 'var(--t-text4)', textAlign: 'left',
-    textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
-  },
-  td: { padding: '3px 8px', borderBottom: '1px solid var(--t-line)' },
-  colFeature: { width: 140, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 180 },
-  colVal:     { textAlign: 'right' as const, fontFamily: 'monospace', minWidth: 80 },
-
-  catHeader: { fontFamily: 'monospace', fontSize: 10, color: 'var(--t-text)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 },
-  catCount:  { fontSize: 9, color: 'var(--t-text4)', fontWeight: 400 },
-
-  noData: { padding: 24, color: 'var(--t-text4)', fontSize: 12, fontStyle: 'italic' },
-};

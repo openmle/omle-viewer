@@ -4,8 +4,7 @@ import type { OMLEModel } from '@openmle/omle';
 import { createVerifier, type CaseResult } from './runtimeVerification.ts';
 
 export function useRuntimeVerification(model: OMLEModel | null, dispatch: Dispatch<Action>) {
-  const [run, setRun] = useState(0);
-  const [report, setReport] = useState<{ model: OMLEModel; run: number; results: CaseResult[] }>();
+  const [report, setReport] = useState<{ model: OMLEModel; results: CaseResult[] }>();
   const cases = model?.verification?.cases;
 
   useEffect(() => {
@@ -21,14 +20,14 @@ export function useRuntimeVerification(model: OMLEModel | null, dispatch: Dispat
       do {
         results.push(verify(cases[results.length]));
       } while (results.length < cases.length && performance.now() - start < 12);
-      setReport({ model, run, results: results.slice() });
+      setReport({ model, results: results.slice() });
       if (results.length < cases.length) timer = window.setTimeout(advance, 0);
       else dispatch({ type: 'VERIFICATION_COMPLETED', model, results });
     };
     let timer = window.setTimeout(advance, 0);
     return () => window.clearTimeout(timer);
-  }, [model, cases, run, dispatch]);
+  }, [model, cases, dispatch]);
 
-  const results = report?.model === model && report?.run === run ? report.results : [];
-  return { results, running: results.length < (cases?.length ?? 0), rerun: () => setRun(n => n + 1) };
+  const results = report?.model === model ? report.results : [];
+  return { results, running: results.length < (cases?.length ?? 0) };
 }

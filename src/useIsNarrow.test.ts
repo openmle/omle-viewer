@@ -4,9 +4,8 @@ import { describe, test, expect } from 'vitest';
 import { NARROW_BREAKPOINT } from './useIsNarrow.ts';
 
 describe('NARROW_BREAKPOINT', () => {
-  test('is wider than the fixed chrome the three-column layout needs', () => {
-    // sidebar 240 + inspector 320 + two 4px resize handles.
-    const fixedChrome = 240 + 320 + 4 + 4;
+  test('is wider than the minimum space for the canvas and Inspector', () => {
+    const fixedChrome = 272 + 320 + 4;
     expect(NARROW_BREAKPOINT).toBeGreaterThan(fixedChrome);
   });
 

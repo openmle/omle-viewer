@@ -1,56 +1,10 @@
-.rules-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--t-bg);
-  color: var(--t-text2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.rules-tools, .rules-trace, .rules-pages {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--t-border);
-}
-
-.rules-tools strong { font-size: 13px; margin-right: auto; }
-.rules-tools input { flex: 1 1 120px; max-width: 240px; min-width: 0; }
-.rules-trace { max-height: 30%; overflow: auto; }
-.rules-trace label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.rules-view > :not(.tx-content) { flex-shrink: 0; }
+.rules-view .rules-scroll { min-height: 150px; }
+.rules-trace { max-height: 30%; overflow: auto; border-bottom: 1px solid var(--t-border); }
 .rules-trace .rules-items { flex: 1 1 auto; }
-.rules-note { padding: 6px 14px; color: var(--t-warn); }
-.rules-pages { justify-content: center; border-top: 1px solid var(--t-border); }
-
-.rules-tools input, .rules-view select, .rules-view button {
-  padding: 5px 8px;
-  font: inherit;
-  color: var(--t-text2);
-  border: 1px solid var(--t-frame);
-  background: var(--t-input);
-  border-radius: 5px;
-}
-.rules-view select, .rules-view button { cursor: pointer; }
-.rules-view button:disabled { opacity: .5; cursor: default; }
-.rules-view button:enabled:hover { border-color: var(--t-accent); }
-
-.rules-scroll { flex: 1; overflow: auto; }
-.rules-view table { width: 100%; border-spacing: 0; }
-.rules-view th, .rules-view td { text-align: left; padding: 8px; border-bottom: 1px solid var(--t-line); }
-.rules-view th {
-  position: sticky;
-  top: 0;
-  background: var(--t-surface2);
-  color: var(--t-text3);
-  border-color: var(--t-border);
-  white-space: nowrap;
-}
+.rules-note { padding: 6px 16px; color: var(--t-warn); }
 .rules-view td:first-child, .rules-view th:first-child { color: var(--t-muted); text-align: right; }
-.rules-view th:nth-child(3), .rules-view td:nth-child(3) { padding: 0; width: 16px; color: var(--t-muted); }
-.rules-view tbody tr:hover { background: var(--t-hover); }
+.rules-view th:nth-child(3), .rules-view td:nth-child(3) { padding: 0; width: 16px; min-width: 16px; color: var(--t-muted); }
 .rules-items { display: flex; flex-wrap: wrap; gap: 4px; }
 .rules-items code {
   padding: 3px 6px;
@@ -65,12 +19,8 @@
 .rules-score { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .rules-score span { width: 52px; background: var(--t-line); }
 .rules-score i { display: block; height: 4px; background: var(--t-accent); }
-.rules-match { background: var(--t-ok-bg); }
-.rules-match td:first-child { border-left: 3px solid var(--t-ok); }
 .rules-match td:last-child, .rules-match td:last-child code, .rules-trace code { color: var(--t-ok); background: var(--t-ok-bg); }
-.rules-message { padding: 24px; text-align: center; font-size: 13px; color: var(--t-muted); }
 
-.rules-view { container-type: inline-size; }
 @container (max-width: 480px) {
   .rules-score span { display: none; }
   .rules-view th, .rules-view td { padding: 7px 4px; }

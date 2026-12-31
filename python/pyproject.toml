@@ -25,8 +25,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Visualization",
 ]
 dependencies = [
-    # >=0.6.0: format 0.6 (before 1.0 a tool reads one format MINOR only).
-    "omle>=0.6.0",
+    # >=0.7.0: format 0.7 (an older omle reports a newer format MINOR).
+    "omle>=0.7.0",
 ]
 
 [project.urls]

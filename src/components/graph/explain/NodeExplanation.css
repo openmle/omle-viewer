@@ -1,40 +1,63 @@
 .node-explanation {
   color: var(--t-text2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
-  overflow: auto;
+  overflow-wrap: anywhere;
 }
-.calc-header, .calc-note, .calc-name, .calc-line {
+.calc-header, .calc-note, .calc-name, .calc-line, .calc-metrics, .trace-toggle {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 3px 8px;
-  overflow-wrap: anywhere;
 }
-.calc-header, .calc-note {
+.calc-header, .calc-note, .calc-metrics {
   color: var(--t-text3);
-  padding: 6px 12px;
+  padding: 7px 12px;
   background: var(--t-surface2);
   justify-content: space-between;
 }
+.calc-header strong { font-weight: 600; color: var(--t-text2); }
 .calc-header select {
   background: var(--t-input);
   border: 1px solid var(--t-frame);
   border-radius: 4px;
   font: inherit;
   color: inherit;
+  max-width: 100%;
   padding: 3px;
 }
-.calc-list { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow: auto; }
-.calc-list li { padding: 7px 12px; border-bottom: 1px solid var(--t-line); }
+.calc-metrics { padding-top: 0; justify-content: start; column-gap: 12px; }
+.calc-metrics b, .calc-line { font-family: ui-monospace, monospace; }
+.calc-metrics b { color: var(--t-text); }
+.calc-list { list-style: none; margin: 0; padding: 0; }
+.calc-list[data-expanded], .calc-list:has(details[open]) { max-height: 420px; overflow: auto; }
+.calc-list > li { border-bottom: 1px solid var(--t-line); }
+.calc-list > li:not(.trace-tree) { padding: 7px 12px; }
 .calc-name { color: var(--t-text3); margin-bottom: 3px; }
 .calc-name code { font-weight: 600; color: var(--t-text); }
-.calc-line { font-family: ui-monospace, monospace; }
-.calc-line b { color: var(--t-ok); }
+.calc-line b { margin-left: auto; }
+.calc-line b, .trace-toggle b { color: var(--t-ok); }
+.calc-name:has(.calc-bar) { flex-wrap: nowrap; }
+.calc-bar { flex: 0 0 30%; margin-left: auto; height: 5px; align-self: center; border-radius: 3px; background: var(--t-trim); }
+.calc-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--t-accent); }
+.calc-bar > .negative { background: var(--t-err); }
 .calc-more, .calc-list summary { cursor: pointer; color: var(--t-accent2); }
-.calc-more { width: 100%; padding: 7px 10px; background: none; border: 0; font: inherit; }
-.calc-more:hover { background: var(--t-hover); }
+.calc-more, .trace-toggle { width: 100%; padding: 7px 12px; background: none; border: 0; font: inherit; }
+.calc-more:hover, .trace-toggle:hover { background: var(--t-hover); }
 .calc-list summary { margin-top: 4px; }
-.calc-list details code { display: block; overflow-wrap: anywhere; padding-top: 4px; color: var(--t-text3); }
-.node-explanation .iso-tools { padding-top: 8px; }
+.calc-list details code { display: block; padding-top: 4px; color: var(--t-text3); }
+.trace-toggle { color: inherit; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.trace-toggle[aria-expanded=true] { background: var(--t-accent-bg); }
+.trace-toggle > span:first-child { white-space: nowrap; }
+.trace-toggle > span:nth-child(2) { flex: 1 1 90px; }
+.trace-toggle > span:nth-child(3), .trace-steps small { font-size: 11px; color: var(--t-text3); }
+.trace-steps { font-size: 12px; color: var(--t-text2); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.trace-steps > div { display: flex; align-items: baseline; gap: 6px; padding: 5px 12px; }
+.trace-steps > div + div { border-top: 1px solid var(--t-line); }
+.trace-steps small { min-width: 24px; }
+.trace-steps span { flex: 1; overflow-wrap: anywhere; }
+.trace-steps code { display: inline-block; max-width: 100%; color: var(--t-text3); }
+.trace-left, .trace-right { white-space: nowrap; font-weight: 500; }
+.trace-left { color: var(--t-edge-out); }
+.trace-right { color: var(--t-warn); }

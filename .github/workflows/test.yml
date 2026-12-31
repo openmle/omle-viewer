@@ -5,12 +5,17 @@ on:
     branches: ["**"]
   pull_request:
     branches: ["**"]
+  # A pull request from a branch of this repository is already tested by the
+  # push to that branch, and with "Require branches to be up to date before
+  # merging" that push holds what will be merged. So every job runs on a
+  # pull_request event only for a fork, whose pushes are not tested here.
 
 jobs:
   # Runs .pre-commit-config.yaml, the same file the local git hook runs, so the
   # two cannot drift. --all-files because a locally installed hook only ever
   # sees staged files, and nothing guarantees a contributor installed it at all.
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -43,6 +48,7 @@ jobs:
       - run: pre-commit run --all-files --show-diff-on-failure
 
   frontend:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -57,6 +63,7 @@ jobs:
       - run: npm run build:singlefile
 
   python:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     strategy:
       matrix:

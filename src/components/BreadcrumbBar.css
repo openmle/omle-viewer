@@ -1,3 +1,19 @@
+.viewer-toolbar {
+  container: breadcrumb / inline-size;
+  flex-wrap: wrap;
+}
+
+.viewer-brand {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 650;
+  padding-right: 10px;
+  color: var(--t-text);
+  white-space: nowrap;
+}
+.viewer-brand small { color: var(--t-muted); font-weight: 400; }
+
 .breadcrumb-path {
   display: flex;
   align-items: center;
@@ -7,13 +23,20 @@
   overflow: hidden;
 }
 
-.breadcrumb-with-panels {
-  container: breadcrumb / inline-size;
-  flex-wrap: wrap;
+.breadcrumb-path .breadcrumb-file {
+  color: var(--t-text2);
+  min-width: min(44%, 160px);
+  flex-shrink: .4;
+  text-align: left;
 }
 
-/* Both resizable sidebars can leave only 272px for the center column. */
-@container breadcrumb (max-width: 390px) {
-  .breadcrumb-path { order: 1; flex-basis: 100%; padding-bottom: 4px; }
+@container breadcrumb (max-width: 890px) {
+  .viewer-brand small { display: none; }
+}
+@container breadcrumb (max-width: 710px) {
+  .viewer-toolbar[data-tools] .viewer-brand { display: none; }
+}
+@container breadcrumb (max-width: 510px) {
+  .viewer-toolbar[data-tools] .breadcrumb-path { order: 1; flex-basis: 100%; padding-bottom: 4px; }
   .breadcrumb-search { margin-left: auto; }
 }

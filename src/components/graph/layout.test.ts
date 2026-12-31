@@ -11,11 +11,41 @@ import {
   getInputPortPos,
   buildGraphData,
   graphView,
+  stepLabelPosition,
   CHAR_W,
   DIM,
 } from './layout.js';
 import type { GEdge, GNode } from './layout.js';
 import type { Node } from '@openmle/omle';
+
+describe('current step label', () => {
+  const node = { x: 100, y: 100, w: 200, h: 80 };
+  const view = { tx: 100, ty: 30, scale: 0.5 };
+
+  test('tracks the center of the card and includes the name when zoomed out', () => {
+    expect(stepLabelPosition(node, [node], view, 600, 400))
+      .toMatchObject({ left: 200, top: 80, side: 'above', showName: true });
+  });
+
+  test('moves below a card near the top or immediately under another node', () => {
+    expect(stepLabelPosition(node, [node], { ...view, ty: -40 }, 600, 400))
+      .toMatchObject({ side: 'below', top: 50 });
+    expect(stepLabelPosition(node, [node, { ...node, y: 0 }], view, 600, 400))
+      .toMatchObject({ side: 'below', top: 120 });
+  });
+
+  test('points to the side of a node between two close neighbors', () => {
+    const nodes = [node, { ...node, y: 0 }, { ...node, y: 200 }];
+    expect(stepLabelPosition(node, nodes, view, 600, 400))
+      .toMatchObject({ side: 'right', left: 250, top: 100, showName: false });
+  });
+
+  test('uses the compact label when adjacent columns leave little space', () => {
+    const neighbor = { ...node, x: 340, y: 0 };
+    expect(stepLabelPosition(node, [node, neighbor, { ...neighbor, y: 180 }], view, 600, 400))
+      .toMatchObject({ showName: false, side: 'above' });
+  });
+});
 
 describe('graphView', () => {
   test('small graphs stay at natural size', () => {
@@ -291,13 +321,15 @@ describe('buildGraphData', () => {
   test('range previews count columns and preserve connections to hidden features', () => {
     const input = { name: 'X', type: { dtype: 'FLOAT64' as const, shape: [-1, 64] },
       features: [{ range: { prefix: 'x', start: 0, end: 64, width: 2 } }] };
-    const op = { name: 'last', inputs: [{ name: { value: 'x63' } }] };
+    // A feature names a column of X, read by field.
+    const op = { name: 'last', inputs: [{ name: { value: 'X', field: 'x63' } }] };
     const graph = buildGraphData({ inputs: [input], nodes: [op] }, null, new Set(), [], 'TB');
     const card = graph.nodes.get('input:X')!;
     expect(card.featureLabels).toEqual(['x00', 'x01', 'x02', 'x03', 'x04']);
     expect(card.hiddenFeatureCount).toBe(59);
-    expect(graph.edges).toContainEqual(expect.objectContaining({ fromId: 'input:X', toId: 'node:last' }));
-    expect(graph.scopeSteps.some(step => step.addedNames.includes('x63'))).toBe(true);
+    expect(graph.edges).toContainEqual(expect.objectContaining({ fromId: 'input:X', toId: 'node:last', fields: ['x63'] }));
+    // Feature names are not values in the scope.
+    expect(graph.scopeSteps.some(step => step.addedNames.includes('x63'))).toBe(false);
   });
 
   test('a single scalar feature does not repeat the input name', () => {

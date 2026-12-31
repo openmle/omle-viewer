@@ -1,6 +1,6 @@
 import type { Expression } from '@openmle/omle';
 
-export function formatExpr(expr: Expression, resolve?: (name: string) => string): string {
+export function formatExpr(expr: Expression, resolve?: (name: string, field?: string) => string): string {
   if (expr.literal != null) {
     const s = expr.literal;
     if (s.double_value !== undefined) return String(s.double_value);
@@ -12,7 +12,7 @@ export function formatExpr(expr: Expression, resolve?: (name: string) => string)
   }
   if (expr.ref != null) {
     const name = expr.ref.value ?? '?';
-    if (resolve && !expr.ref.field) return resolve(name);
+    if (resolve) return resolve(name, expr.ref.field || undefined);
     return expr.ref.field ? `${name}.${expr.ref.field}` : name;
   }
   if (expr.apply != null) {

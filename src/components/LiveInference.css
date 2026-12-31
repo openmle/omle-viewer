@@ -92,7 +92,13 @@ p.live-error { padding: 12px; }
   color: var(--t-accent2);
   font-weight: 500;
 }
-.live-control { display: flex; align-items: center; gap: 3px; }
+/* Keep the editor in place when the restore button appears. */
+.live-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 23px;
+  align-items: center;
+  gap: 3px;
+}
 .live-control :is(input, select) { min-width: 0; }
 .live-field[data-modified] label { color: var(--t-accent2); font-weight: 600; }
 .live-field[data-modified] .live-control [aria-invalid="false"] {
@@ -100,7 +106,6 @@ p.live-error { padding: 12px; }
   background: var(--t-accent-bg);
 }
 .live-restore {
-  flex: 0 0 23px;
   height: 24px;
   border: 0;
   border-radius: 5px;
@@ -139,12 +144,16 @@ p.live-error { padding: 12px; }
 .live-track { background: var(--t-chip); border-radius: 3px; margin-top: 1px; }
 .live-track > div { height: 3px; background: var(--t-accent); border-radius: inherit; }
 
-@container (max-width: 520px) {
+@container (max-width: 780px) {
+  .live-inference .sample-toolbar .copy-caption { display: none; }
+}
+@container (max-width: 640px) {
   .live-edits { margin: 0; }
   .live-edits span { display: none; }
 }
-@container (max-width: 365px) {
-  .live-edits { display: none; }
+@container (max-width: 480px) {
+  /* Announce edits without wrapping the toolbar and moving the focused field. */
+  .live-edits { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container (max-width: 290px) {
   .live-comparison, .live-comparison thead, .live-comparison tbody { display: block; }

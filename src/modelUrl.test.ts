@@ -40,6 +40,11 @@ describe('sniffFormat', () => {
     expect(sniffFormat(bytes([0x0a, 0x05, 0x7b]))).toBe('proto');
     expect(sniffFormat(bytes([]))).toBe('proto');
   });
+  it('distinguishes a 123-byte metadata field from a JSON object', () => {
+    expect(sniffFormat(bytes([0x0a, 0x7b, 0x0a, 0x05, 0x30, 0x2e, 0x36]))).toBe('proto');
+    expect(sniffFormat(bytes('\n{\n  "nodes": []}'))).toBe('json');
+    expect(sniffFormat(bytes('\n{\n}'))).toBe('json');
+  });
 });
 
 describe('isGitLfsPointer', () => {

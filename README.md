@@ -30,11 +30,11 @@ pip install omle-viewer
 ```bash
 omle-viewer model.json
 omle-viewer model.omle
-omle-viewer               # no file — opens on the drop target
+omle-viewer               # open the welcome page
 ```
 
-Opens the model in your default browser. The file is optional: with no argument
-the viewer opens empty, ready for a model to be dragged in or JSON pasted. Accepts `.json`, and `.omle` / `.pb` /
+Opens the model in your default browser. Without a file argument you can
+browse example models, open a local file, paste JSON or load a URL. Accepts `.json`, and `.omle` / `.pb` /
 `.bin` for the protobuf binary encoding — both work out of the box, since
 `omle` depends on `protobuf` directly. The viewer is written to a temporary
 self-contained HTML file and opened with `webbrowser.open()` — nothing is
@@ -68,18 +68,18 @@ no widget extensions required.
 
 ## Features
 
-Use the sun or moon button in the sidebar to switch themes. The viewer starts
+Use the sun or moon button in the toolbar to switch themes. The viewer starts
 in light mode and remembers your choice across refreshes in the same browser
 when local storage is available. Separate temporary HTML files opened by the
 CLI may have independent preferences.
 
 ### Graph canvas
-- **Switch or close a model** — when the outline is hidden, use the folder icon beside the model name to open another `.omle` or `.json` file. Click **×** beside the name to close the model and return to the welcome screen. Both controls are also available on narrow screens and in maximized mode.
+- **Switch or close a model** — use the folder icon beside the filename or press `Ctrl+O` (`⌘O` on Mac) to open another `.omle` or `.json` file. Click **×** beside the name to close the model and return to the welcome screen. Both controls are also available on narrow screens and in maximized mode.
 - **Search model** — click the magnifying glass or press `Ctrl+K` (`⌘K` on Mac). Search by name, type, operator, or composite path. For example, `node scaler` narrows results to matching nodes. Use ↑ and ↓ to navigate, Enter to open, or Esc to dismiss. Search shows the first 100 matches.
 - **Zoom to selection** — select a node, input, or output and press `Z` or click ◎. Search results center the matching card automatically. Feature matches highlight the corresponding row in the input inspector. Tensors open in the inspector.
-- **Panel visibility** — use the three layout icons between search and maximize to toggle the left outline, bottom panel and right inspector independently. A blue section marks a visible panel. The browser remembers panel visibility, sizes and the active bottom tab when local storage is available. On narrow screens, use **Outline**, **Bottom** and **Inspector** above the graph.
+- **Panel visibility** — use the two layout icons between search and maximize to toggle the bottom panel and right Inspector independently. A blue section marks a visible panel. The browser remembers panel visibility, sizes and the active bottom tab when local storage is available. On narrow screens, use **Bottom** and **Inspector** above the graph.
 - **Maximize canvas** — click the expand icon to temporarily hide the surrounding panels. Click again to return to your chosen layout.
-- **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in the outline brings it into view at the current zoom.
+- **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in **Inspector → Model** brings it into view at the current zoom.
 - **Move a node** — drag a node with the left mouse button to reposition it. Its connections follow. If a branch is focused, choose **Reset focus** first.
 - **Zoom detail** — below 30%, cards emphasize operator icons and types. At 30–70%, cards show names and types. At 70% and above, cards show full details. Hover or select a card to reveal its details at any zoom.
 - **Focus** — right-click a node or select it and click **•••** on the canvas toolbar. Choose **Upstream dependencies**, **Downstream dependencies** or **Connected pipeline** to see all paths through that node. **Reset focus** or `Esc` restores the graph. Selecting a node outside the focused paths also restores the full graph.
@@ -99,11 +99,11 @@ Press `?` to open the shortcut guide and `Esc` to close it. Hover over a control
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+O` or `⌘O` | Open a model file |
 | `Ctrl+K` or `⌘K` | Search the model |
 | `Esc` | Dismiss search or clear the graph selection |
 | `Z` | Zoom to the selected card |
 | `F` | Fit the full graph to the canvas |
-| `Shift+L` | Toggle the left outline on desktop |
 | `Shift+B` | Toggle the bottom panel on desktop |
 | `Shift+I` | Toggle the right inspector on desktop |
 | `Shift+F` | Maximize the canvas or restore panels |
@@ -118,7 +118,7 @@ Graph shortcuts pause while you edit text or use the JSON editor. Space activate
 
 ### Node rendering
 Input cards show up to five feature names. A **+N more** row counts the remaining features.
-Select the input to see the full list in the inspector.
+Select the input to preview its first 10 features in the Inspector. **Show all** reveals the entire list and **Show less** restores the preview.
 
 Cards with a dedicated viewer have a **View** button with an eye icon. Click it or focus it and press
 **Enter** or **Space**. Select any node to inspect its inputs, outputs and attributes. For composite nodes,
@@ -159,10 +159,11 @@ Look for the **View** badge on graph nodes. Double-click a supported node or sel
   Debug shows the incoming term frequency multiplied by its IDF weight. Use **Nonzero outputs only**
   to focus on terms that contributed to the selected row.
 - **OrdinalEncoder and OneHotEncoder** — Search categories, inspect their encoded values or output slots, and filter to matches for the selected row.
-- **Concat and TakeSlots** — Select an output slot to trace it back to its input feature. Use **Discarded only** to see which features a selection removed.
+- **Concat** — Each input card shows how many slots it contributes. Select a card to see its mapping from input columns to output slots. Select it again to show all inputs.
+- **TakeSlots** — Select an output slot to trace it back to its input feature. Use **Discarded only** to see which features a selection removed.
 - **Derive** — Explore the formula and expand or collapse branches of its expression tree.
 - **PolynomialFeatures** — Choose a degree or click an input to find every term that uses it. Debug shows the factors and recorded product.
-- **Imputer** — Inspect shared or per-feature fill values and filter to the entries replaced during inference.
+- **Imputer** — Match each input feature to its output field name when available. Search by either name, inspect fill values and filter to entries replaced during inference.
 - **Cast** — Compare declared types and full-precision values before and after conversion.
 - **MapValues** — Search the lookup table and see which key, default, or missing-value rule applied.
 - **Linear projections, PCA and TruncatedSVD** — Select a component and chart its feature weights or calculated contributions.
@@ -192,12 +193,16 @@ When the model omits the polynomial powers matrix, the viewer generates a previe
 Double-click a model node on the graph or select it and choose **View model** in the inspector.
 Each viewer shows the model type and key parameters above its visualization.
 
-- **Decision trees and tree ensembles** — Select a tree in the list to inspect its splits.
+- **Decision trees and tree ensembles** — Search by tree number or root split, sort by size,
+  and select a tree to inspect its splits. Debug highlights the path through the selected leaf.
   Larger trees open with three levels visible. Select a branch to expand it or use **Parent** to go back.
-- **Linear models and support vector machines** — Inspect coefficients, intercepts, or kernel parameters.
-- **Neural networks** — Select a layer to inspect its weights and biases.
-- **Naive Bayes, clustering, and nearest neighbors** — Compare class statistics, cluster parameters,
-  or training data distributions.
+- **Linear models and linear SVMs** — Search features and sort by coefficient magnitude.
+  When a linear trace is available, select a class to see each input's contribution to its raw score.
+- **Kernel SVMs** — Inspect the kernel formula, support vectors, dual coefficients, and intercepts.
+- **Neural networks** — Select a layer and switch between **Heatmap** and **Values**.
+  Each row shows one output unit and its bias, when present. Page through larger layers in either direction.
+- **Naive Bayes, clustering, and nearest neighbors** — Search by feature to compare class parameters,
+  cluster centers, or training statistics. Gaussian mixtures also show mixture weights and per-feature variances.
 - **Anomaly detection and association rules** — Explore detector parameters and matching rules as described below.
 
 Choose **Chart** in the model header to explore the available parameters. Press **Esc**
@@ -224,6 +229,13 @@ Each line pairs a calculation or mapping with the recorded output on the right.
 For example, a scaler shows the input, mean and scale for each feature. A classifier
 shows how it selects a label from the probabilities. Expand **Calculated details** where
 available to inspect individual terms, neighbors or network layers.
+
+The inspector and the maximized canvas use the same explanation layout. Long lists
+preview five entries. Use **Show all** to expand them and **Show fewer** to collapse them.
+For linear models and linear SVMs, each feature shows its input multiplied by its coefficient.
+Select a class to compare contributions or Naive Bayes log likelihoods. Expand a tree
+to follow the recorded input through the splits. For clustering, the selected cluster
+comes from the recorded output.
 
 Use the row selector to inspect a batch. The viewer reconstructs intermediate calculations
 from model parameters and captured inputs. It marks partial traces and unavailable values.
@@ -265,7 +277,10 @@ baskets captured in the debug trace.
 ### Inference playback
 Click **Run** in the **Debug** tab to step through execution on the graph.
 - A playback bar appears at the bottom of the canvas (⏮ ⏪ ▶/⏸ ⏩ ⏭).
+- The Debug output pane and **Copy output** follow the highlighted step, including steps inside a composite. They use the captured values for that step. Close playback to see or copy the full model output.
+- The orange outline and **Current step** label mark the active node even when you inspect another node. The minimap and timeline mark the same step. Click the node name in the playback bar to pause, select and zoom to the current step.
 - Click a marker or the track to pause at a step.
+- **Inputs** shows each referenced column as `value.field` with its captured values. Hover over the incoming edge to preview the same columns. Select the producing node to inspect the full output tensor.
 - **Composite steps** are grouped in a box on the timeline. Selecting the box previews the composite without advancing the step count. Each dot inside represents a recorded step. For a three-step composite followed by a classifier, playback starts at **0 / 4** with the box highlighted. The first three clicks on **Next** visit the children. The fourth opens the classifier in the parent graph at **4 / 4**.
 - Each composite starts expanded. **Double-click its timeline box** to collapse the group into one step. Its square marker shows the number of direct children. Double-click the square to expand the group again. You can also select the group and use the arrow beside its name.
 - **Next** and **Play** visit children of expanded groups and skip the children of collapsed groups. **Previous** follows the reverse order. Changing a group pauses playback and reuses the recorded run. **View** opens the child graph and expands its group.
@@ -285,26 +300,33 @@ Click **Run** in the **Debug** tab to step through execution on the graph.
 - The canvas auto-scrolls to keep the active node visible during playback.
 
 ### Detail views (right inspector)
-Context-sensitive panel for the currently selected item:
-- **Overview** — model metadata, imports and validation status. Expand the error or warning count to see every path and message.
-- **Node** — body type, inputs/outputs, attributes, raw JSON
+The Inspector opens on the model overview. Select a graph item or a name under **Model** to inspect it. Click the Home icon or an empty part of the graph to return to the overview with your expanded sections and scroll position intact. The Inspector’s **Back** and **Forward** buttons leave a dedicated viewer and show the graph containing the selected item. The canvas toolbar navigates between views.
+
+- **Metadata** shows the model name when available, file size, version, format, timestamp, producer, frameworks and imported namespaces. The toolbar keeps the filename visible while you inspect another item.
+- **Model** groups inputs, targets, outputs, nodes and functions. For inputs with multiple features, select the arrow or count on the right to list all features beneath the input. Select the input name to open its details, which preview the first 10 features. Other large groups show 50 entries at a time. Choose **View JSON** in the Model heading to inspect or edit the entire loaded model. Choose **Close JSON** in the same spot to return to the previous view.
+- **Embedded data** opens by default with its groups collapsed. It lists the samples, warmup cases, verification cases and tensors stored with the model. Only populated groups appear. Select a verification case to inspect its inputs, expected outputs and tolerance. The separate **Verification** section reports runtime results.
+- **Verification** and **Validation** show status in their headings and expand automatically on failures. Expand a validation issue count to see every path and message.
+
+Selecting an item opens its details in the same panel.
+
+- **Node** — body type, inputs/outputs, attributes, raw JSON. In **Summary** and **Execution**, each output previews up to five field names in column order. Select **Show all** to see the full list. Column indexes start at zero.
 - **Tensor entry** — dense matrix view (table for 2-D, flat chips for 1-D/scalar), sparse CSR preview, raw JSON tab
-- **Input** — tensor type, shape and a feature list with measure levels, descriptions, value policies and domains. Selecting a feature in the sidebar highlights its row here.
-- **Output** — tensor type, shape, role and binding
+- **Input** — tensor type, shape and a feature list with measure levels, descriptions, value policies and domains. Selecting a feature under **Model → Inputs** highlights its row here.
+- **Output** — tensor type, shape, role and binding. Inside a composite graph, select an output to see its **Summary** or open **Raw** for the output JSON.
 - **Function** — parameters, result type, body expression
-- **Verification** — select a case in the sidebar to inspect its tolerance, input tensors, and expected output tensors. Select a tensor name to see its values.
+- **Verification** — select a case in the overview to inspect its tolerance, input tensors, and expected output tensors. Select a tensor name to see its values.
 
 ### Verification
-When you open a model with verification cases, the viewer runs them automatically. The Inspector shows **Verification** under **Overview**, directly below **Validation**. Validation checks the model structure. Verification checks whether the JavaScript runtime (`omle.js`) reproduces the expected outputs for the supplied cases. A pass gives no estimate of predictive accuracy on new data.
+When you open a model with verification cases, the viewer runs them automatically. The Inspector shows **Verification** above **Validation** in the overview. Validation checks the model structure. Verification checks whether the JavaScript runtime (`omle.js`) reproduces the expected outputs for the supplied cases. A pass gives no estimate of predictive accuracy on new data.
 
 Each case link shows its inference time. When there are multiple cases, the summary also shows the total. Select a case name to see its inputs, expected outputs, and tolerance. Timing covers only execution in the JavaScript runtime. A dash means inference could not start.
 
-Passing cases omit output values in the summary. For a mismatch, expand the failed case to compare expected and actual values. Numeric values use the allowed error `atol + rtol × |expected|`. The viewer reports execution errors separately. Choose **Open in Debug** to load the case inputs, then **Run** to inspect the trace. The refresh button repeats all cases and updates the timings.
+Passing cases omit output values in the summary. For a mismatch, expand the failed case to compare expected and actual values. Numeric values use the allowed error `atol + rtol × |expected|`. The viewer reports execution errors separately. Choose **Open in Debug** to load the case inputs, then **Run** to inspect the trace.
 
 ### Bottom panel tabs
-- **Logs** — records model loads, validation issues, verification runs and Debug messages. Click a check summary, issue or failed case to open it in the Inspector. Verification compares JavaScript runtime outputs with the model’s expected outputs and reports inference time. Each re-run adds a summary. Models without verification cases skip this step, and live Inference edits stay out of the log.
-- **Inference** — edit one record on the left and see predictions and class probabilities on the right. The first sample loads automatically when available.
-- **Debug** — edit JSON, generate inputs, run a model manually, inspect output tensors, and replay execution.
+- **Logs** — records model loads, validation issues, verification runs and Debug messages. Click a check summary, issue or failed case to open it in the Inspector. Verification compares JavaScript runtime outputs with the model’s expected outputs and reports inference time. Models without verification cases skip this step, and live Inference edits stay out of the log.
+- **Inference** — edit one record on the left and see predictions and class probabilities on the right. The first sample loads automatically when available. Choose **Generate** to fill the form with random values and compare the new prediction with the selected sample.
+- **Debug** — Choose **Generate** to create a random input and start debugging immediately. You can also edit the JSON and choose **Run**.
 
 **Inference** and **Debug** share a sample toolbar. Use the arrows to load and run another sample. **Reset** restores the selected sample or the initial inputs if the model has no samples. In Debug, Reset also clears the output and playback. Click **Run** to start a new trace.
 
@@ -344,12 +366,23 @@ npm run preview   # serve the production build locally
 
 ## Usage
 
-1. **Load a model** — drag-and-drop a `.json` or `.omle` file onto the empty canvas, or use the file input.
+1. **Load a model** — drop a `.json` or `.omle` file onto the welcome page, choose **Open file**, **Paste JSON** or **Load from URL**, or select a row under **Example models**.
 2. **Explore the graph** — pan with drag, zoom with scroll. Click a node to inspect it in the right panel.
 3. **Trace lineage** — click a node; its upstream and downstream subgraph highlights automatically.
 4. **Enter a composite** — click **View** on a composite node to drill into its nested graph. Use the breadcrumb to navigate back.
 5. **Run inference** — open **Inference** and edit a number or choose a category. Predictions update automatically without changing the graph. When a model provides no category list, string fields accept free text. For a variable-length basket, enter comma-separated items.
 6. **Step through execution** — choose **Open in Debug** to copy the current values into the JSON editor, then click **Run**. Use the playback bar to inspect each node's inputs and outputs.
+
+### Example models
+
+Choose a task, then select a dataset, model and framework in the list.
+Opening a row downloads that example from [omle-models](https://github.com/openmle/omle-models/tree/main/models).
+Choose **View** in the **Notebook** column to open the corresponding training and export notebook on GitHub in a new tab.
+Copy the browser address to share the example. Close the model to return to the same task and page.
+
+The welcome page checks GitHub for an updated list of model paths. It includes
+a bundled list if that request fails. Local files and pasted JSON work offline
+and stay in your browser.
 
 ### Input JSON formats
 
@@ -374,7 +407,7 @@ In a string input, `null` is a missing value, distinct from `""`:
 { "embarked": ["S", null, ""] }
 ```
 
-The viewer reads OMLE format 0.6 models, through `@openmle/omle` 0.6.x.
+The viewer reads OMLE format 0.7 models, through `@openmle/omle` 0.7.x.
 
 ## Dependencies
 

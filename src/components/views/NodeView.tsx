@@ -1,7 +1,7 @@
-import { captureLabel } from '../../debugTrace.ts';
-import { formatNumber } from '../shared/formatNumber.ts';
+import { captureLabel, debugInputs } from '../../debugTrace.ts';
+import { display as fmtVal } from '../../calculation.ts';
 import { formatExpr } from '../shared/formatExpr.ts';
-import { isTransformation, modelEntry } from '../../modelViewer.ts';
+import { isTransformation, modelEntry, nodeSource } from '../../modelViewer.ts';
 import { detectorName } from '../../anomalyDetection.ts';
 import { isAssociationRules, readRules } from '../../associationRules.ts';
 import { FONT } from '../typography.ts';
@@ -9,12 +9,14 @@ import React, { useMemo, useState } from 'react';
 import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection } from '@openmle/omle';
 import { scalarToNumber, tensorToData } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
-import { tvTensor } from '../shared/tensorValue.ts';
+import { formatTensorShape, tvTensor } from '../shared/tensorValue.ts';
 import { formatDuration } from '../shared/formatDuration.ts';
+import { InspectorTabs } from '../shared/InspectorTabs.tsx';
 import { JsonView } from '../shared/JsonView.tsx';
 import { CopyButton } from '../shared/CopyButton.tsx';
+import { OutputFields } from '../shared/OutputFields.tsx';
 import { prettyJson, tensorValuesJson } from '../../copyJson.ts';
-import { TreeEnsembleIconHtml, NeuralNetworkIconHtml } from '../shared/OMLEIcon.tsx';
+import { nodeIcon } from '../shared/ModelIcon.tsx';
 import { NodeExplanation } from '../graph/explain/NodeExplanation.tsx';
 import './CompositeSteps.css';
 import { resolveScopedSteps } from '../graph/scopedSteps.ts';
@@ -28,6 +30,7 @@ export function NodeView({ node }: { node: Node }) {
   const step = resolveScopedSteps(inferenceSteps, selection?.compositePath ?? [])
     ?.find(s => s.nodeId === `node:${node.name}`) ?? null;
   const bodyType = getBodyType(node);
+  const source = nodeSource(node);
   const view = state.navHistory[state.navCursor]?.view;
   const viewer = modelEntry(node, selection?.compositePath);
   const viewingNode = viewer?.view.kind === 'composite'
@@ -46,6 +49,11 @@ export function NodeView({ node }: { node: Node }) {
         <div style={styles.titleBadges}>
           {bodyType && <span style={styles.bodyBadge}>{bodyType}</span>}
           {node.domain && <span style={styles.domainBadge}>{node.domain}</span>}
+        </div>
+      )}
+      {source && (
+        <div style={styles.source} title={[source.className, source.step].filter(Boolean).join(' · ') || undefined}>
+          from {[source.framework, source.shortName].filter(Boolean).join(' · ')}
         </div>
       )}
     </div>
@@ -79,11 +87,11 @@ export function NodeView({ node }: { node: Node }) {
             isTransformation(viewer.view.kind) ? 'View transformation' : 'View model'} →
         </button>
       )}
-      <TabBar tabs={[...tabs]} active={tab} onChange={t => setTab(t as Tab)} />
+      <InspectorTabs tabs={tabs} active={tab} onChange={setTab} />
 
       {tab === 'summary' && (
         <div style={styles.content}>
-          <StaticSummary node={node} dispatch={dispatch} />
+          <StaticSummary key={stepKey} node={node} dispatch={dispatch} />
         </div>
       )}
 
@@ -119,7 +127,9 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
       {(node.inputs?.length ?? 0) > 0 && (
         <SectionCard label="Inputs">
           {(node.inputs ?? []).map((inp, i) => {
-            const name = inp.name?.value ?? (inp.range ? `${inp.range.prefix}[${inp.range.start ?? 0}…${inp.range.end - 1}]` : `input_${i}`);
+            // A field reference names one column of a value: value.field.
+            const name = inp.name ? (inp.name.field ? `${inp.name.value}.${inp.name.field}` : inp.name.value)
+              : inp.range ? `${inp.range.prefix}[${inp.range.start ?? 0}…${inp.range.end - 1}]` : `input_${i}`;
             return (
               <div key={i} style={styles.ioRow}>
                 <span style={styles.ioArrow}>→</span>
@@ -147,6 +157,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
                 {out.role && out.role !== 'OUTPUT_ROLE_UNSPECIFIED' && (
                   <span style={styles.ioRole}>{out.role}</span>
                 )}
+                <OutputFields output={out.name} names={out.field_names} />
               </div>
             );
           })}
@@ -239,8 +250,10 @@ function CompositeSteps({ step, scope }: { step: StepSnapshot; scope: string[] }
 }
 
 export function ExecutionDetails({ step, node, scope }: { step: StepSnapshot; node: Node; scope?: string[] }) {
-  const inputEntries  = Object.entries(step.inputs);
+  const { state: { model } } = useApp();
+  const inputEntries = useMemo(() => debugInputs(model, scope, node, step), [model, scope, node, step]);
   const outputEntries = Object.entries(step.outputs);
+  const fieldsByOutput = useMemo(() => new Map(node.outputs?.map(out => [out.name, out.field_names])), [node.outputs]);
 
   return (
     <>
@@ -267,7 +280,7 @@ export function ExecutionDetails({ step, node, scope }: { step: StepSnapshot; no
       {outputEntries.length > 0 && (
         <SectionCard label="Outputs">
           {outputEntries.map(([name, t]) => (
-            <TensorValue key={name} name={name} tensor={t} role="output" />
+            <TensorValue key={name} name={name} tensor={t} role="output" fields={fieldsByOutput.get(name)} />
           ))}
         </SectionCard>
       )}
@@ -290,21 +303,24 @@ export function ExecutionDetails({ step, node, scope }: { step: StepSnapshot; no
 
 // ── Tensor value display ──────────────────────────────────────────────────────
 
-function TensorValue({ name, tensor, role }: { name: string; tensor: SerializedTensor; role: 'input' | 'output' }) {
+function TensorValue({ name, tensor, role, fields }: {
+  name: string; tensor: SerializedTensor; role: 'input' | 'output'; fields?: string[];
+}) {
   const { data, dtype, shape } = tensor;
   const nameColor = role === 'output' ? 'var(--t-ok)' : 'var(--t-text3)';
   const nulled = data === null;
   const capture = captureLabel(tensor);
 
-  const shapeStr = shape.length === 0 ? 'scalar'
-    : `[${shape.map(d => d <= 0 ? 'N' : d).join(' × ')}]`;
-
   return (
     <div style={styles.tvRow}>
       <div style={styles.tvHeader}>
-        <span style={{ ...styles.tvName, color: nameColor }}>{name}</span>
-        <span style={styles.tvMeta}>{dtype} · {shapeStr}</span>
+        <span style={{ ...styles.tvName, color: nameColor }}>
+          {name.split(/(\.)/).map((part, i) => i % 2
+            ? <React.Fragment key={i}>{part}<wbr /></React.Fragment> : part)}
+        </span>
+        <span style={styles.tvMeta}>{dtype} · {formatTensorShape(shape)}</span>
       </div>
+      {fields && <OutputFields output={name} names={fields} />}
       {capture && <div className="capture-note">{capture}</div>}
       {nulled ? (
         <span style={styles.tvNull}>null — not produced</span>
@@ -332,11 +348,12 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
   // Every chip gets the width of the longest value in the tensor (not just the
   // visible page, so "show more" doesn't reflow), and chips sit on an
   // auto-fill grid: every full row holds the same number of values.
-  const chipCols = useMemo(() => {
+  const maxChars = useMemo(() => {
     let maxLen = 1;
     for (const v of data) maxLen = Math.max(maxLen, fmtVal(v).length);
-    return `repeat(auto-fill, minmax(calc(${maxLen}ch + 12px), 1fr))`;
+    return maxLen;
   }, [data]);
+  const chipCols = `repeat(auto-fill, minmax(min(100%, calc(${maxChars}ch + 12px)), 1fr))`;
 
   const posColor = role === 'output' ? 'var(--t-ok)' : 'var(--t-accent2)';
   const negColor = 'var(--t-err)';
@@ -349,7 +366,7 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
   // Scalar or single value — show prominently
   if (data.length === 1) {
     const v = data[0];
-    return <span style={{ ...styles.tvBig, color: colorOf(v) }}>{fmtVal(v)}</span>;
+    return <span title={String(v)} style={{ ...styles.tvBig, color: colorOf(v) }}>{fmtVal(v)}</span>;
   }
 
   const total = data.length;
@@ -361,7 +378,7 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
   const rowed = lastDim > 0 && total % lastDim === 0;
 
   let body: React.ReactNode;
-  if (rowed && lastDim <= GRID_MAX_COLS) {
+  if (rowed && lastDim <= GRID_MAX_COLS && (maxChars + 1) * lastDim <= 32) {
     // Narrow rows — aligned grid, one tensor row per grid row.
     body = (
       <div style={{ ...styles.tvGrid, gridTemplateColumns: `repeat(${lastDim}, minmax(0, 1fr))` }}>
@@ -381,7 +398,7 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
           <span style={styles.tvRowLabel}>[{rowIndex(r, lead).join(',')}]</span>
           <div style={{ ...styles.tvChips, gridTemplateColumns: chipCols }}>
             {visible.slice(start, start + lastDim).map((v, j) => (
-              <span key={j} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
+              <span key={j} title={String(v)} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
             ))}
           </div>
         </div>,
@@ -393,7 +410,7 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
     body = (
       <div style={{ ...styles.tvChips, gridTemplateColumns: chipCols }}>
         {visible.map((v, i) => (
-          <span key={i} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
+          <span key={i} title={String(v)} style={{ ...styles.tvChip, color: colorOf(v) }}>{fmtVal(v)}</span>
         ))}
       </div>
     );
@@ -408,14 +425,14 @@ function ValueData({ data, shape, role }: { data: (number | string | boolean)[];
           <span>{shown.toLocaleString()} of {total.toLocaleString()} values</span>
           {remaining > 0 && (
             <button style={styles.tvMoreBtn} onClick={() => setLimit(l => l + VALUE_PAGE)}>
-              ▼ show {Math.min(VALUE_PAGE, remaining)} more
+              Show {Math.min(VALUE_PAGE, remaining)} more
             </button>
           )}
           {remaining > VALUE_PAGE && (
-            <button style={styles.tvMoreBtn} onClick={() => setLimit(total)}>show all</button>
+            <button style={styles.tvMoreBtn} onClick={() => setLimit(total)}>Show all {total} values</button>
           )}
           {shown > VALUE_PAGE && (
-            <button style={styles.tvMoreBtn} onClick={() => setLimit(VALUE_PAGE)}>▲ collapse</button>
+            <button style={styles.tvMoreBtn} onClick={() => setLimit(VALUE_PAGE)}>Show fewer values</button>
           )}
         </div>
       )}
@@ -714,29 +731,7 @@ function TensorRefLink({ id, onClick }: { id: string; onClick: (id: string) => v
   );
 }
 
-function TabBar({ tabs, active, onChange }: { tabs: string[]; active: string; onChange: (t: string) => void }) {
-  return (
-    <div style={styles.tabBar}>
-      {tabs.map(t => (
-        <button
-          key={t}
-          style={{ ...styles.tab, ...(active === t ? styles.tabActive : {}) }}
-          onClick={() => onChange(t)}
-        >
-          {t.charAt(0).toUpperCase() + t.slice(1)}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 // ── Formatters ────────────────────────────────────────────────────────────────
-
-function fmtVal(v: number | string | boolean): string {
-  if (typeof v === 'string')  return `"${v}"`;
-  if (typeof v === 'boolean') return String(v);
-  return formatNumber(v);
-}
 
 function tensorShape(t: import('@openmle/omle').Tensor | import('@openmle/omle').SparseTensor): string {
   const shape = t.type?.shape ?? [];
@@ -762,7 +757,7 @@ function attrValue(attr: import('@openmle/omle').Attribute): string {
   return '—';
 }
 
-function getBodyType(node: Node): string | undefined {
+export function getBodyType(node: Node): string | undefined {
   if (node.tree)          return 'Tree';
   if (node.tree_ensemble) return 'TreeEnsemble';
   if (node.linear)        return 'Linear';
@@ -775,20 +770,6 @@ function getBodyType(node: Node): string | undefined {
   return node.op ?? undefined;
 }
 
-function nodeIcon(node: Node): React.ReactNode {
-  if (isAssociationRules(node)) return '🛒';
-  if (node.tree_ensemble) return <TreeEnsembleIconHtml size={18} />;
-  if (node.tree)          return '🌳';
-  if (node.linear)                      return 'Σ';
-  if (node.svm)                         return '⊗';
-  if (node.neural_network)             return <NeuralNetworkIconHtml size={18} />;
-  if (node.naive_bayes)                return '🎲';
-  if (node.clustering)                 return '🔵';
-  if (node.anomaly_detection)          return '🔍';
-  if (node.composite)                  return '📦';
-  return '⚙';
-}
-
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 const styles: Record<string, React.CSSProperties> = {
@@ -799,14 +780,12 @@ const styles: Record<string, React.CSSProperties> = {
   },
   titleFirstLine: { display: 'flex', alignItems: 'center', gap: 8 },
   titleBadges: { display: 'flex', gap: 6, flexWrap: 'wrap' as const, paddingLeft: 2 },
+  source: { fontSize: FONT.caption, color: 'var(--t-text3)', paddingLeft: 2, overflowWrap: 'anywhere' },
   titleIcon: { fontSize: 18, flexShrink: 0 },
   titleName: { fontSize: FONT.title, fontWeight: 700, color: 'var(--t-text)', fontFamily: 'monospace', wordBreak: 'break-all' as const },
   bodyBadge: { fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)', flexShrink: 0 },
   domainBadge: { fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)', borderRadius: 10, padding: '2px 8px', color: 'var(--t-text3)', flexShrink: 0 },
 
-  tabBar: { display: 'flex', overflowX: 'auto', gap: 2, padding: '6px 16px 0', flexShrink: 0 },
-  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', cursor: 'pointer', color: 'var(--t-text4)', fontSize: FONT.small, padding: '4px 10px 4px', fontWeight: 500 },
-  tabActive: { color: 'var(--t-accent2)', borderBottom: '2px solid var(--t-accent)' },
 
   content: { flex: 1, overflowY: 'auto', padding: 16, borderTop: '1px solid var(--t-border)' },
 
@@ -853,19 +832,19 @@ const styles: Record<string, React.CSSProperties> = {
   warnRow: { fontSize: FONT.body, color: 'var(--t-warn)', padding: '3px 0', borderBottom: '1px solid var(--t-node-warn)' },
 
   // Tensor value display
-  tvRow: { marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--t-line)' },
-  tvHeader: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 },
-  tvName: { fontFamily: 'monospace', fontSize: FONT.body, fontWeight: 600 },
-  tvMeta: { fontSize: FONT.caption, color: 'var(--t-muted)' },
+  tvRow: { padding: '6px 0' },
+  tvHeader: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '3px 8px', marginBottom: 6 },
+  tvName: { fontFamily: 'monospace', fontSize: FONT.body, fontWeight: 600, overflowWrap: 'anywhere' },
+  tvMeta: { fontSize: FONT.caption, color: 'var(--t-text3)', overflowWrap: 'anywhere' },
   tvNull: { fontSize: FONT.body, color: 'var(--t-err)', fontStyle: 'italic' },
   tvEmpty: { fontSize: FONT.body, color: 'var(--t-muted)', fontFamily: 'monospace' },
-  tvBig: { fontFamily: 'monospace', fontSize: 20, fontWeight: 600, letterSpacing: '-0.02em' },
+  tvBig: { fontFamily: 'monospace', overflowWrap: 'anywhere', fontSize: 16, fontWeight: 600, letterSpacing: '-0.02em' },
   tvGrid: { display: 'grid', gap: 2 },
   tvRowBlock: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 4 },
   tvRowLabel: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)', flexShrink: 0, minWidth: 24, paddingTop: 2 },
-  tvMore: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, fontSize: FONT.caption, color: 'var(--t-muted)' },
-  tvMoreBtn: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: FONT.caption, color: 'var(--t-accent)' },
+  tvMore: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', marginTop: 6, fontSize: FONT.caption, color: 'var(--t-muted)' },
+  tvMoreBtn: { background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: FONT.small, color: 'var(--t-accent2)' },
   tvCell: { fontFamily: 'monospace', fontSize: FONT.small, padding: '2px 4px', background: 'var(--t-surface)', borderRadius: 3, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   tvChips: { display: 'grid', gap: 3, flex: 1, minWidth: 0, fontFamily: 'monospace', fontSize: FONT.small },
-  tvChip: { fontFamily: 'monospace', fontSize: FONT.small, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4, textAlign: 'right', whiteSpace: 'nowrap' },
+  tvChip: { fontFamily: 'monospace', fontSize: FONT.small, padding: '2px 6px', background: 'var(--t-surface)', borderRadius: 4, textAlign: 'right', overflowWrap: 'anywhere' },
 };

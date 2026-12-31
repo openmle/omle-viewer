@@ -1,14 +1,14 @@
 import { SplitChart, CoefficientChart } from './charts/RankCharts.tsx';
 import { VectorChart } from './charts/FeaturePlots.tsx';
 import { ModelHeader } from './ModelHeader.tsx';
-import { useMemo, useState } from 'react';
-import { scalarToNumber, tensorToData, type AnomalyDetection, type Node, type StepSnapshot, type Tree } from '@openmle/omle';
+import { Parameters } from './ParameterTable.tsx';
+import { scalarToNumber, type AnomalyDetection, type Node, type StepSnapshot, type Tree } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
 import { detectorName, detectorParameters } from '../../anomalyDetection.ts';
 import { IsolationSteps, IsolationSummary } from '../graph/explain/IsolationForestView.tsx';
 import { useDetectorTrace } from './useDebugRow.ts';
 import { useModelStep } from './useModelStep.ts';
-import { tvTensor, tvFloats } from '../shared/tensorValue.ts';
+import { tvFloats } from '../shared/tensorValue.ts';
 import { TreeViewer } from './TreeViewer.tsx';
 import './AnomalyDetectionViewer.css';
 
@@ -51,7 +51,7 @@ function DebugResults({ step, row, onChange, rows }: {
   step: StepSnapshot; row: number; onChange: (row: number) => void; rows: number;
 }) {
   return (
-    <div className="detector-debug">
+    <div className="model-debug detector-debug">
       <strong>Debug</strong>
       {rows > 1 && (
         <select aria-label="Debug row" value={row} onChange={e => onChange(Number(e.target.value))}>
@@ -127,84 +127,20 @@ function Forest({ trees, names, debug }: {
   );
 }
 
-type Parameter = ReturnType<typeof detectorParameters>[number];
-
-function ParameterTable({ parameter, names }: { parameter: Parameter; names: string[] }) {
-  const { state: { model } } = useApp();
-  const [page, setPage] = useState(0);
-  const [columnPage, setColumnPage] = useState(0);
-  const tensor = tvTensor(parameter.value, model);
-  const values = useMemo(() => tensor && tensorToData(tensor), [tensor]);
-  const max = useMemo(() => {
-    let limit = 0;
-    if (values) for (const x of values.data) if (Number.isFinite(x)) limit = Math.max(limit, Math.abs(Number(x)));
-    return limit || 1;
-  }, [values]);
-  if (!values?.data.length) return <p>No dense values available for {parameter.label.toLowerCase()}.</p>;
-  const { shape, data } = values;
-  const width = !parameter.vector && shape.length === 2 ? shape[1] : 1;
-  if (width < 1 || data.length % width) return <p>Invalid parameter dimensions.</p>;
-  const height = data.length / width;
-  const feature = (i: number) => names[i] ?? 'f' + i;
-  const rows = Array.from({ length: Math.min(50, height - page * 50) }, (_, i) => page * 50 + i);
-  const columns = Array.from({ length: Math.min(32, width - columnPage * 32) }, (_, i) => columnPage * 32 + i);
-  const rowLabels = parameter.vector || parameter.rows;
-  return (
-    <>
-      <div className="detector-controls detector-dimensions">
-        <strong>{shape.join(' × ') || 'Scalar'}</strong>
-        {height > 50 && <><button disabled={!page} onClick={() => setPage(page - 1)}>Previous rows</button>
-          <span>{rows[0]+1}–{rows[rows.length-1]+1} of {height}</span>
-          <button disabled={rows[rows.length-1] === height - 1} onClick={() => setPage(page + 1)}>Next rows</button></>}
-        {width > 32 && <><button disabled={!columnPage} onClick={() => setColumnPage(columnPage - 1)}>Previous columns</button>
-          <span>{columns[0]+1}–{columns[columns.length-1]+1} of {width}</span>
-          <button disabled={columns[columns.length-1] === width - 1} onClick={() => setColumnPage(columnPage + 1)}>Next columns</button></>}
-      </div>
-      <div className="detector-matrix">
-        <table aria-label={parameter.label}>
-          <thead><tr><th>{rowLabels ? 'Feature' : 'Row'}</th>
-            {columns.map(c => <th key={c}>{parameter.columns ? feature(c) : width === 1 ? 'Value' : '#' + c}</th>)}
-          </tr></thead>
-          <tbody>{rows.map(r => (
-            <tr key={r}><th scope="row">{rowLabels ? feature(r) : r + 1}</th>
-              {columns.map(c => {
-                const value = Number(data[r * width + c]);
-                const color = value < 0 ? 'var(--t-accent)' : 'var(--t-err)';
-                const background = 'color-mix(in srgb, ' + color + ' ' + (Math.abs(value) / max * 30) + '%, var(--t-surface))';
-                return <td key={c} title={String(value)} style={{ background }}>{fmt(value)}</td>;
-              })}
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
 export function AnomalyDetectionViewer({ node, detector, featureNames }: {
   node: Node; detector: AnomalyDetection; featureNames: string[];
 }) {
-  const [selection, setSelection] = useState(0);
   const step = useModelStep();
   const debug = useDetectorTrace(node, step);
   const { rows, row } = debug;
   const parameters = detectorParameters(detector);
   return (
-    <section className="detector-view" aria-label="Anomaly detection">
+    <section className="viewer detector-view" aria-label="Anomaly detection">
       <DetectorHeader ad={detector} names={featureNames} />
       {step && rows > 0 && <DebugResults step={step} row={row} onChange={next => debug.select(debug.index, next)} rows={rows} />}
       {detector.isolation_forest
         ? <Forest trees={detector.isolation_forest.trees ?? []} names={featureNames} debug={debug} />
-        : parameters[selection] ? (
-          <>
-            <div className="detector-tabs">
-              {parameters.map(({ label }, i) => (
-                <button key={label} aria-pressed={i === selection} onClick={() => setSelection(i)}>{label}</button>
-              ))}
-            </div>
-            <ParameterTable key={selection} parameter={parameters[selection]} names={featureNames} />
-          </>
-        ) : <p>No detector parameters available.</p>}
+        : <div className="tx-content"><Parameters items={parameters} names={featureNames} /></div>}
     </section>
   );
 }

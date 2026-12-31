@@ -5,6 +5,8 @@ import { formatNumber as fmt } from '../shared/formatNumber.ts';
 // Shows props bar, class distribution (classification), and per-feature statistics.
 
 import React from 'react';
+import { ModelFeature } from './ModelFeature.tsx';
+import { Distribution, Results, Meter, Value } from './ViewerControls.tsx';
 import type { Node, OMLEModel, Attribute } from '@openmle/omle';
 import { tensorToData } from '@openmle/omle';
 import { tvTensor } from '../shared/tensorValue.ts';
@@ -46,13 +48,13 @@ export function KNNViewer({ node, featureNames = [], featureTooltips, inputLabel
   const attrs = node.attributes ?? [];
 
   // Read scalar attributes
-  const task         = getAttr(attrs, 'task')?.s ?? 'regression';
+  const task         = getAttr(attrs, 'task')?.s ?? getAttr(attrs, 'task_type')?.s ?? 'regression';
   const metric       = getAttr(attrs, 'metric')?.s ?? 'euclidean';
   const weights      = getAttr(attrs, 'weights')?.s ?? 'uniform';
   const neighborMode = getAttr(attrs, 'neighbor_mode')?.s ?? 'knn';
   const k            = getAttr(attrs, 'n_neighbors')?.i ?? 5;
   const nClasses     = getAttr(attrs, 'n_classes')?.i ?? 2;
-  const radius       = getAttr(attrs, 'radius')?.f64;
+  const radius       = getAttr(attrs, 'radius')?.f64 ?? getAttr(attrs, 'radius')?.f32;
 
   // Resolve training tensors
   const featData = resolveAttrData(getAttr(attrs, 'train_features'), model);
@@ -63,7 +65,7 @@ export function KNNViewer({ node, featureNames = [], featureTooltips, inputLabel
   const trainX = featData?.data ?? null;
   const trainY = targData?.data ?? null;
 
-  const isClassify  = task === 'classification';
+  const isClassify  = task.endsWith('classification');
   const isRadius    = neighborMode === 'radius';
 
   // Props bar
@@ -89,7 +91,6 @@ export function KNNViewer({ node, featureNames = [], featureTooltips, inputLabel
     return Array.from(counts.entries()).sort((a, b) => a[0] - b[0]);
   }, [isClassify, trainY]);
 
-  const maxCount = classCounts ? Math.max(...classCounts.map(([, c]) => c)) : 0;
 
   // Per-feature statistics
   const featStats = React.useMemo(() => {
@@ -108,150 +109,43 @@ export function KNNViewer({ node, featureNames = [], featureTooltips, inputLabel
         const d = trainX[r * nFeat + fi] - mean;
         varSum += d * d;
       }
-      return { min: mn, max: mx, mean, std: Math.sqrt(varSum / nInst) };
+      return { fi, name: featureNames[fi] ?? 'f' + fi, min: mn, max: mx, mean, std: Math.sqrt(varSum / nInst) };
     });
-  }, [trainX, nInst, nFeat]);
+  }, [trainX, nInst, nFeat, featureNames]);
 
-  const MAX_FEAT = 64;
+  const maxRange = featStats?.reduce((max, stat) => Math.max(max, stat.max - stat.min), 0) ?? 0;
 
   return (
-    <div style={s.root}>
+    <section className="viewer" aria-label="Nearest neighbors">
       <ModelHeader kind="knn"
         chart={trainX && nFeat > 0 && <ScatterChart title="Training samples" names={featureNames} data={trainX} width={nFeat}
           groups={isClassify ? trainY ?? undefined : undefined} targets={!isClassify ? trainY ?? undefined : undefined} />} facts={propsBar} />
 
-      <div style={s.body}>
-        {/* Class distribution */}
-        {isClassify && classCounts && (
-          <section style={s.section}>
-            <div style={s.sectionTitle}>Class distribution</div>
-            <div style={s.classBars}>
-              {classCounts.map(([cls, count]) => (
-                <div key={cls} style={s.classRow}>
-                  <span style={s.classLabel}>class {fmtInt(cls)}</span>
-                  <div style={s.barTrack}>
-                    <div
-                      style={{
-                        ...s.barFill,
-                        width: `${100 * count / Math.max(maxCount, 1)}%`,
-                        background: classColor(cls, nClasses),
-                      }}
-                    />
-                  </div>
-                  <span style={s.classCount}>{count}</span>
-                  <span style={s.classPct}>({(100 * count / nInst).toFixed(1)}%)</span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Feature statistics */}
-        {featStats && (
-          <section style={s.section}>
-            <div style={s.sectionTitle}>Training feature statistics</div>
-            <div style={s.tableWrap}>
-              <table style={s.table}>
-                <thead>
-                  <tr>
-                    <th style={s.th}>Feature</th>
-                    <th style={{ ...s.th, ...s.tdNum }}>Min</th>
-                    <th style={{ ...s.th, ...s.tdNum }}>Mean</th>
-                    <th style={{ ...s.th, ...s.tdNum }}>Max</th>
-                    <th style={{ ...s.th, ...s.tdNum }}>Std</th>
-                    <th style={{ ...s.th, ...s.tdNum }}>Range bar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {featStats.slice(0, MAX_FEAT).map((stat, fi) => {
-                    const name = featureNames[fi] ?? `f${fi}`;
-                    const tip  = featureTooltips?.[fi] ?? name;
-                    const rangeAll = featStats.reduce((m, st) => Math.max(m, st.max - st.min), 1e-9);
-                    const barW = (stat.max - stat.min) / rangeAll;
-                    return (
-                      <tr key={fi} style={s.tr}>
-                        <td style={s.td} title={tip}>{name.length > 18 ? name.slice(0, 17) + '…' : name}</td>
-                        <td style={{ ...s.td, ...s.tdNum }}>{fmt(stat.min)}</td>
-                        <td style={{ ...s.td, ...s.tdNum }}>{fmt(stat.mean)}</td>
-                        <td style={{ ...s.td, ...s.tdNum }}>{fmt(stat.max)}</td>
-                        <td style={{ ...s.td, ...s.tdNum }}>{fmt(stat.std)}</td>
-                        <td style={{ ...s.td, ...s.tdNum }}>
-                          <div style={s.rangeTrack}>
-                            <div style={{ ...s.rangeFill, width: `${barW * 100}%` }} />
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {nFeat > MAX_FEAT && (
-                    <tr>
-                      <td colSpan={6} style={{ ...s.td, color: 'var(--t-muted)', fontStyle: 'italic' }}>
-                        +{nFeat - MAX_FEAT} more features…
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {!featData && (
-          <div style={{ color: 'var(--t-muted)', fontSize: 12, padding: 16 }}>
-            Training data tensors not available.
-          </div>
-        )}
+      <div className="tx-content">
+        <div className="tx-formula">
+          <code>prediction = {weights} {isClassify ? 'vote' : 'mean'} over {isRadius ? 'neighbors within radius' : 'k nearest neighbors'}</code>
+        </div>
+        {classCounts && <Distribution title="Training samples per class" items={classCounts.map(([cls, value]) => ({
+          label: 'Class ' + fmtInt(cls), value, detail: String(value),
+        }))} />}
+        {featStats ? <>
+          <div className="tx-section">Training feature statistics</div>
+          <Results items={featStats} label="Search features" search={r => r.fi + ' ' + r.name}>
+            {page => <table aria-label="Training feature statistics">
+              <thead><tr><th>#</th><th>Feature</th>
+                {['Min', 'Mean', 'Max', 'Std. dev.'].map(label => <th className="numeric" key={label}>{label}</th>)}
+                <th>Range</th>
+              </tr></thead>
+              <tbody>{page.map(({ fi, name, min, mean, max, std }) => <tr key={fi}>
+                <td className="model-index">{fi}</td>
+                <ModelFeature index={fi} name={name} tip={featureTooltips?.[fi]} />
+                {[min, mean, max, std].map((value, i) => <td key={i} className="numeric"><Value value={value} /></td>)}
+                <td className="model-meter"><Meter value={max - min} max={maxRange} /></td>
+              </tr>)}</tbody>
+            </table>}
+          </Results>
+        </> : <p className="tx-empty">Training data tensors unavailable.</p>}
       </div>
-    </div>
+    </section>
   );
 }
-
-// ── Color helpers ─────────────────────────────────────────────────────────────
-
-const CLASS_PALETTE = [
-  'var(--t-edge-out)',
-  'var(--t-err)',
-  '#a78bfa',
-  '#fb923c',
-  '#34d399',
-  '#f472b6',
-  '#38bdf8',
-  '#facc15',
-];
-
-function classColor(cls: number, _nClasses: number): string {
-  return CLASS_PALETTE[cls % CLASS_PALETTE.length] ?? 'var(--t-edge-out)';
-}
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const s: Record<string, React.CSSProperties> = {
-  root: {
-    display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden',
-    background: 'var(--t-canvas)', fontFamily: '"Inter","Segoe UI",system-ui,sans-serif',
-  },
-
-
-  body: { flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0 },
-
-  section:      { padding: '12px 16px', borderBottom: '1px solid var(--t-line)' },
-  sectionTitle: { fontSize: 11, fontWeight: 700, color: 'var(--t-text4)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 },
-
-  classBars: { display: 'flex', flexDirection: 'column', gap: 5 },
-  classRow:  { display: 'flex', alignItems: 'center', gap: 8 },
-  classLabel: { width: 64, flexShrink: 0, fontSize: 11, color: 'var(--t-text3)', fontFamily: 'monospace', textAlign: 'right' },
-  barTrack:  { flex: 1, height: 14, background: 'var(--t-line)', borderRadius: 3, overflow: 'hidden' },
-  barFill:   { height: '100%', borderRadius: 3, transition: 'width 0.2s', opacity: 0.85 },
-  classCount: { width: 50, flexShrink: 0, fontSize: 11, color: 'var(--t-text)', fontFamily: 'monospace', textAlign: 'right' },
-  classPct:   { width: 54, flexShrink: 0, fontSize: 10, color: 'var(--t-text4)', fontFamily: 'monospace' },
-
-  tableWrap: { overflowX: 'auto' },
-  table:     { borderCollapse: 'collapse', fontSize: 11, width: '100%' },
-  th:        { padding: '4px 8px', textAlign: 'left', color: 'var(--t-text4)', fontWeight: 600, fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '1px solid var(--t-border)', whiteSpace: 'nowrap' },
-  tr:        { borderBottom: '1px solid var(--t-line)' },
-  td:        { padding: '4px 8px', color: 'var(--t-text3)', whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' },
-  tdNum:     { textAlign: 'right', fontFamily: 'monospace', color: 'var(--t-text)' },
-
-  rangeTrack: { width: 80, height: 8, background: 'var(--t-line)', borderRadius: 2, overflow: 'hidden', display: 'inline-block' },
-  rangeFill:  { height: '100%', background: 'var(--t-edge-out)', borderRadius: 2, opacity: 0.7 },
-};

@@ -20,8 +20,10 @@ export function conversionRows(model: OMLEModel, node: Node, slots: SourceSlot[]
     const result = cell(output, row, index);
     const known = input !== undefined && result !== undefined;
     const changed = known && !Object.is(input, result);
-    const name = labels?.[index] ?? slots[index]?.name ?? 'Feature ' + index;
-    return { index, name, input, result, known, changed, missing: missing(input),
+    const inputName = slots[index]?.name ?? 'Feature ' + index;
+    const outputName = labels?.[index] || undefined;
+    const name = node.op === 'Cast' ? outputName ?? inputName : inputName;
+    return { index, name, outputName, input, result, known, changed, missing: missing(input),
       fill: fills.length ? fills[index] : constant };
   });
 }

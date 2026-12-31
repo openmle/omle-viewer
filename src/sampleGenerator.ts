@@ -3,6 +3,8 @@
 
 import type { OMLEModel, Scalar, ValueDomain } from '@openmle/omle';
 import { scalarValue } from '@openmle/omle';
+import { isAssociationRules, readRules } from './associationRules.ts';
+import type { Field } from './inferenceForm.ts';
 import { expandFeatures, modelFeatures, type FlatFeature } from './modelFeatures.ts';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -64,10 +66,26 @@ function generateScalar(dtype: string, domain?: ValueDomain, featureName?: strin
   // Numeric — continuous interval
   if (domain?.continuous?.intervals?.length) {
     const interval = domain.continuous.intervals[0];
-    const lo = toNum(interval.left_margin) ?? 0;
-    const hi = toNum(interval.right_margin) ?? 1;
-    const v = lo + Math.random() * (hi - lo);
-    return isIntDtype(dtype) ? Math.round(v) : Math.round(v * 1000) / 1000;
+    const lower = toNum(interval.left_margin);
+    const upper = toNum(interval.right_margin);
+    const left = Number.isFinite(lower) ? lower : undefined;
+    const right = Number.isFinite(upper) ? upper : undefined;
+    const lo = left ?? (right ?? 1) - 1;
+    const hi = right ?? lo + 1;
+    const openLeft = interval.closure?.startsWith('OPEN');
+    const openRight = interval.closure?.endsWith('OPEN');
+    if (isIntDtype(dtype)) {
+      const min = openLeft && left != null ? Math.floor(lo) + 1 : Math.ceil(lo);
+      const max = openRight && right != null ? Math.ceil(hi) - 1 : Math.floor(hi);
+      return min + Math.floor(Math.random() * (max - min + 1));
+    }
+    const value = lo + Math.random() * (hi - lo);
+    const rounded = Math.round(value * 1000) / 1000;
+    // Rounding can land on an excluded endpoint or outside a narrow interval.
+    if ((openLeft ? rounded <= lo : rounded < lo) || (openRight ? rounded >= hi : rounded > hi)) {
+      return (lo + hi) / 2;
+    }
+    return rounded;
   }
 
   // Default fallback
@@ -111,12 +129,37 @@ function generateValue(
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+function generateBasket(model: OMLEModel, name: string) {
+  const node = model.nodes?.find(n => isAssociationRules(n) && n.inputs?.[0]?.name?.value === name);
+  const data = node && readRules(node);
+  if (data && 'rules' in data && data.rules.length) {
+    return data.rules[Math.floor(Math.random() * data.rules.length)].antecedent;
+  }
+  return ['value-' + Math.floor(Math.random() * 1000)];
+}
+
+// The form also knows about choices inferred from encoders and represents a
+// variable-width basket as a single comma-separated field.
+export function generateFormValues(model: OMLEModel, fields: Field[]): string[] {
+  return fields.map(({ input, choices, kind, feature }) => {
+    if (choices.length) return choices[Math.floor(Math.random() * choices.length)].value;
+    if (kind === 'basket') return generateBasket(model, input.name).join(', ');
+    if (kind === 'text') return 'value-' + Math.floor(Math.random() * 1000);
+    return String(generateScalar(input.type?.dtype ?? 'FLOAT64', feature?.domain));
+  });
+}
+
 export function generateSampleInput(model: OMLEModel): string {
   const obj: Record<string, unknown> = {};
   const features = modelFeatures(model);
   for (const inp of model.inputs ?? []) {
     const dtype = inp.type?.dtype ?? 'FLOAT32';
     const shape = (inp.type?.shape ?? []).map(Number);
+    if (dtype === 'STRING' && shape.length === 2 && shape[0] <= 1 && shape[1] <= 0) {
+      const data = generateBasket(model, inp.name);
+      obj[inp.name] = { dtype, shape: [1, data.length], data };
+      continue;
+    }
     // The input's own features: its columns' domains shape the sample values.
     const cols = expandFeatures(features.filter(f => f.source === inp.name).map(f => f.feature));
     obj[inp.name] = generateValue(dtype, shape, cols);

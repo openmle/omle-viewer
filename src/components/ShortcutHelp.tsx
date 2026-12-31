@@ -35,8 +35,8 @@ export function ShortcutHelp({ onDismiss }: { onDismiss: () => void }) {
       </header>
       <div className="shortcut-groups">
         <div>
-          <Group title="Viewer" items={[keys.help, keys.search, { ...keys.maximize, label: 'Maximize or restore canvas' }]} />
-          <Group title="Desktop panels" items={[keys.sidebar, keys.bottom, keys.inspector]} />
+          <Group title="Viewer" items={[keys.help, keys.openFile, keys.search, { ...keys.maximize, label: 'Maximize or restore canvas' }]} />
+          <Group title="Desktop panels" items={[keys.bottom, keys.inspector]} />
           <Group title="Graph" items={[keys.fit, keys.selection, keys.clear, keys.zoomIn, keys.zoomOut, keys.actual]} />
         </div>
         <div>

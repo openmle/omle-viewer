@@ -1,8 +1,15 @@
 // Unit tests for tensorValue.ts — TensorValue resolution helpers.
 
 import { describe, test, expect } from 'vitest';
-import { tvTensor, tvRefId, tvFloats, tvShape } from './tensorValue.js';
+import { formatTensorShape, tvTensor, tvRefId, tvFloats, tvShape } from './tensorValue.js';
 import type { OMLEModel, TensorValue, Tensor } from '@openmle/omle';
+
+test('formats tensor dimensions and distinguishes scalars from missing shapes', () => {
+  expect(formatTensorShape([2, 3])).toBe('[2×3]');
+  expect(formatTensorShape([-1, 4])).toBe('[N×4]');
+  expect(formatTensorShape([])).toBe('scalar');
+  expect(formatTensorShape(undefined)).toBe('—');
+});
 
 const denseF32: Tensor = {
   type: { dtype: 'FLOAT32', shape: [2] },

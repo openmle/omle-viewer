@@ -14,6 +14,30 @@
 .playback .playback-close { color: var(--t-muted); }
 .playback-status { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--t-text3); overflow: hidden; }
 .playback-name { color: var(--t-accent); font-family: monospace; text-overflow: ellipsis; overflow: hidden; }
+.playback button.playback-name {
+  padding: 0; font-size: inherit; color: var(--t-current-step); font-weight: 600;
+}
+.playback button.playback-name:hover { text-decoration: underline; }
+.current-step-label {
+  position: absolute; pointer-events: none; transform: translate(-50%, calc(-100% - 7px));
+  display: flex; align-items: center; gap: 6px; width: max-content;
+  padding: 4px 9px; border-radius: 6px; color: var(--t-on-accent); background: var(--t-current-step);
+  box-shadow: 0 0 0 2px var(--t-canvas); font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap;
+}
+.current-step-label::before {
+  content: ''; border: 5px solid transparent; border-left: 7px solid currentColor; border-right: 0;
+}
+.current-step-label::after {
+  content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  border: 5px solid transparent; border-top-color: var(--t-current-step);
+}
+.current-step-label[data-side="below"] { transform: translate(-50%, 7px); }
+.current-step-label[data-side="below"]::after { top: auto; bottom: 100%; transform: translateX(-50%) rotate(180deg); }
+.current-step-label[data-side="right"] { transform: translate(7px, -50%); }
+.current-step-label[data-side="left"] { transform: translate(calc(-100% - 7px), -50%); }
+.current-step-label[data-side="right"]::after { top: 50%; left: 0; transform: translate(-100%, -50%) rotate(90deg); }
+.current-step-label[data-side="left"]::after { top: 50%; left: 100%; transform: translateY(-50%) rotate(-90deg); }
+.current-step-label code { overflow: hidden; text-overflow: ellipsis; font-weight: 400; border-left: 1px solid; padding-left: 6px; }
 .playback .playback-disclosure { display: grid; place-items: center; color: var(--t-node-lbl-out); background: var(--t-node-hdr-out); }
 .playback-disclosure[aria-expanded=true] svg { transform: rotate(90deg); }
 .playback-track { height: 24px; position: relative; cursor: pointer; }
@@ -31,9 +55,11 @@
 }
 .playback .step-group[data-nested]::before { inset: 3px 4px; border-style: dashed; }
 .playback .step-group[data-breakpoint] { color: var(--t-err); }
+.playback .step-group[aria-current]:not([data-breakpoint]) { color: var(--t-current-step); }
 .playback .step-group:is([aria-current], :hover)::before {
   border: 2px solid currentColor; background: var(--t-node-hdr-out); opacity: 1;
 }
+.playback .step-group[aria-current]::before { background: var(--t-current-step-bg); }
 .playback .step-marker { position: absolute; transform: translateX(-50%); padding: 0; }
 .playback .step-marker::before {
   content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
@@ -42,6 +68,7 @@
 .playback .step-marker:hover::before, .playback .step-marker[aria-current]::before {
   width: 10px; height: 10px; outline: 2px solid var(--t-bg); z-index: 1;
 }
+.playback .step-marker[aria-current]::before { box-shadow: 0 0 0 4px var(--t-current-step); }
 .playback .step-marker[data-composite] {
   display: grid; place-items: center; container: marker / inline-size;
 }
@@ -55,6 +82,9 @@
 }
 .step-marker[data-composite]:is([aria-current], :hover) span {
   background: var(--t-node-hdr-out); outline: 1px solid currentColor;
+}
+.step-marker[data-composite][aria-current] span {
+  background: var(--t-current-step-bg); outline: 2px solid var(--t-current-step);
 }
 @container marker (max-width: 19px) {
   .step-marker[data-composite] span { display: none; }

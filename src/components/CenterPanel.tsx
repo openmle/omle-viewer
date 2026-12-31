@@ -23,7 +23,7 @@ import { findNodeAtPath } from './graph/layout.ts';
 import { AnomalyDetectionViewer } from './views/AnomalyDetectionViewer.tsx';
 import { AssociationRulesViewer } from './views/AssociationRulesViewer.tsx';
 import { KNNViewer } from './views/KNNViewer.tsx';
-import { OMLEIconHtml } from './shared/OMLEIcon.tsx';
+import { Welcome } from './Welcome.tsx';
 import { JsonView } from './shared/JsonView.tsx';
 
 function ModelDetail({ model, view }: { model: OMLEModel; view: ModelView }) {
@@ -78,9 +78,9 @@ interface CenterPanelProps {
 }
 
 export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize, drawerOpen, showInspector }: CenterPanelProps) {
-  const { state, dispatch } = useApp();
-  const { model, navHistory, navCursor } = state;
-  const [showJsonEditor, setShowJsonEditor] = useState(false);
+  const { state, dispatch, openFilePicker } = useApp();
+  const { model, navHistory, navCursor, showJsonEditor } = state;
+  const setShowJsonEditor = (visible: boolean) => dispatch({ type: 'SET_JSON_EDITOR', visible });
   const [dialog, setDialog] = useState<'search' | 'shortcuts' | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ selection: Selection; traceSlot?: number } | null>(null);
   const shortcutsEnabled = !showJsonEditor && !drawerOpen && !dialog;
@@ -89,7 +89,10 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
     if (!shortcutsEnabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (ignoreShortcut(e) || e.repeat) return;
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        openFilePicker();
+      } else if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setDialog('shortcuts');
       } else if (model && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
@@ -99,7 +102,6 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
         const key = e.key.toLowerCase();
         if (key === 'f') onToggleMaximize();
         else if (maximized || narrow) return;
-        else if (key === 'l') onTogglePanel('sidebar');
         else if (key === 'b') onTogglePanel('bottom');
         else if (key === 'i') onTogglePanel('inspector');
         else return;
@@ -108,7 +110,7 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shortcutsEnabled, model, maximized, narrow, onTogglePanel, onToggleMaximize]);
+  }, [shortcutsEnabled, openFilePicker, model, maximized, narrow, onTogglePanel, onToggleMaximize]);
 
   function locate(selection: Selection, traceSlot?: number) {
     setDialog(null);
@@ -118,10 +120,15 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
   }
 
   const help = dialog === 'shortcuts' && <ShortcutHelp onDismiss={() => setDialog(null)} />;
+  const toolbar = <BreadcrumbBar onTogglePanel={narrow || maximized ? undefined : onTogglePanel}
+    onSearch={() => setDialog('search')} maximized={maximized} onToggleMaximize={onToggleMaximize} />;
   if (!model) {
-    return showJsonEditor
-      ? <JsonEditorPanel onClose={() => setShowJsonEditor(false)} />
-      : <><DropTarget onOpenJson={() => setShowJsonEditor(true)} />{help}</>;
+    return <div style={styles.root}>
+      {toolbar}
+      {showJsonEditor ? <JsonEditorPanel onClose={() => setShowJsonEditor(false)} />
+        : <Welcome onOpenJson={() => setShowJsonEditor(true)} />}
+      {help}
+    </div>;
   }
 
   const currentView = navHistory[navCursor]?.view ?? { kind: 'top_graph' };
@@ -139,11 +146,7 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
 
   return (
     <div style={styles.root}>
-      {/* Hide breadcrumb when JSON editor is open (editor has its own header) */}
-      {!showJsonEditor && <BreadcrumbBar onOpenJsonEditor={() => setShowJsonEditor(true)}
-        showFileActions={narrow || maximized || !state.panels.sidebar}
-        onTogglePanel={narrow || maximized ? undefined : onTogglePanel}
-        onSearch={() => setDialog('search')} maximized={maximized} onToggleMaximize={onToggleMaximize} />}
+      {toolbar}
       {help}
       {dialog === 'search' && <ModelSearch model={model} onPick={locate} onDismiss={() => setDialog(null)} />}
       <div style={styles.canvas}>
@@ -162,114 +165,6 @@ export function CenterPanel({ maximized, narrow, onTogglePanel, onToggleMaximize
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-// ── Drop target (no model loaded) ────────────────────────────────────────────
-
-function DropTarget({ onOpenJson }: { onOpenJson: () => void }) {
-  const { openFilePicker, loadFile } = useApp();
-  const [dragging, setDragging] = useState(false);
-  const [showUrl, setShowUrl] = useState(false);
-
-  return (
-    <div
-      style={{ ...styles.empty, borderColor: dragging ? 'var(--t-accent)' : 'var(--t-border)' }}
-      onDragOver={e => { e.preventDefault(); setDragging(true); }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={e => {
-        e.preventDefault();
-        setDragging(false);
-        const file = e.dataTransfer.files[0];
-        if (file) void loadFile(file);
-      }}
-      onClick={openFilePicker}
-    >
-      <div style={styles.emptyIcon}><OMLEIconHtml size={64} /></div>
-      <div style={styles.emptyTitle}>OMLE Viewer</div>
-      <div style={styles.emptyDesc}>Drop an OMLE model file here to inspect and debug your model</div>
-      <div style={styles.emptyHint}>Supports .json and .omle files</div>
-
-      <div style={styles.divider}>
-        <span style={styles.dividerLine} />
-        <span style={styles.dividerText}>or</span>
-        <span style={styles.dividerLine} />
-      </div>
-
-      <div style={styles.altBtnRow}>
-        <button
-          style={styles.jsonBtn}
-          onClick={e => { e.stopPropagation(); onOpenJson(); }}
-        >
-          <span style={styles.jsonBtnIcon}>{'{ }'}</span>
-          Paste JSON
-        </button>
-        <button
-          style={styles.jsonBtn}
-          aria-expanded={showUrl}
-          onClick={e => { e.stopPropagation(); setShowUrl(v => !v); }}
-        >
-          <span style={styles.jsonBtnIcon}>🔗</span>
-          Load from URL
-        </button>
-
-        {/* Positioned under the buttons, out of flow, so opening it doesn't shift the screen */}
-        {showUrl && <UrlForm onCancel={() => setShowUrl(false)} />}
-      </div>
-    </div>
-  );
-}
-
-// ── Load-from-URL form ────────────────────────────────────────────────────────
-
-function UrlForm({ onCancel }: { onCancel: () => void }) {
-  const { loadUrl } = useApp();
-  const [url, setUrl] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async () => {
-    if (!url.trim() || loading) return;
-    setLoading(true);
-    setError(null);
-    const err = await loadUrl(url);
-    // On success the model loads and this form unmounts with the drop target.
-    if (err) { setError(err); setLoading(false); }
-  };
-
-  return (
-    // Clicks inside the form must not reach the drop target's file picker.
-    <div style={styles.urlForm} onClick={e => e.stopPropagation()}>
-      <div style={styles.urlRow}>
-        <input
-          autoFocus
-          type="url"
-          style={styles.urlInput}
-          value={url}
-          placeholder="https://…/model.omle"
-          disabled={loading}
-          onChange={e => { setUrl(e.target.value); setError(null); }}
-          onKeyDown={e => {
-            if (e.key === 'Enter') void submit();
-            if (e.key === 'Escape') onCancel();
-          }}
-          spellCheck={false}
-          autoComplete="off"
-        />
-        <button
-          style={{ ...styles.editorBtn, ...styles.editorBtnPrimary, opacity: url.trim() && !loading ? 1 : 0.6 }}
-          disabled={!url.trim() || loading}
-          {...shortcuts.loadUrl.props}
-          onClick={() => void submit()}
-        >
-          {loading ? 'Loading…' : 'Load'}
-        </button>
-        <button style={styles.editorBtn} disabled={loading} {...shortcuts.cancelUrl.props} onClick={onCancel}>Cancel</button>
-      </div>
-      {error
-        ? <div style={styles.urlError}>{error}</div>
-        : <div style={styles.urlHint}>Any direct link to a .omle or .json file.</div>}
     </div>
   );
 }
@@ -382,45 +277,10 @@ const styles: Record<string, React.CSSProperties> = {
   canvas: { flex: 1, overflow: 'hidden', minHeight: 0, position: 'relative' },
   error: { padding: 24, color: 'var(--t-err)', fontSize: 13 },
 
-  // Welcome screen
-  empty: {
-    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-    height: '100%', gap: 12, border: '1.5px dashed', margin: 24, borderRadius: 12,
-    cursor: 'pointer', transition: 'border-color 0.15s',
-  },
-  emptyIcon: { fontSize: 48, lineHeight: 1 },
-  emptyTitle: { fontSize: 18, fontWeight: 600, color: 'var(--t-accent)' },
-  emptyDesc: { fontSize: 13, color: 'var(--t-text4)', maxWidth: 360, textAlign: 'center', lineHeight: 1.6 },
-  emptyHint: { fontSize: 11, color: 'var(--t-muted)', marginTop: 4 },
-  divider: { display: 'flex', alignItems: 'center', gap: 10, width: '60%', maxWidth: 280, margin: '4px 0' },
-  dividerLine: { flex: 1, height: 1, background: 'var(--t-border)' },
-  dividerText: { fontSize: 11, color: 'var(--t-muted)' },
-  jsonBtn: {
-    display: 'flex', alignItems: 'center', gap: 7, marginTop: 12,
-    background: 'var(--t-surface)', border: '1px solid var(--t-frame)',
-    borderRadius: 7, padding: '7px 16px', cursor: 'pointer',
-    fontSize: 12, color: 'var(--t-text3)', fontFamily: 'inherit',
-  },
-  jsonBtnIcon: { fontFamily: 'monospace', fontSize: 12, color: 'var(--t-accent)', fontWeight: 600 },
-  altBtnRow: { position: 'relative', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
-  urlForm: {
-    position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)',
-    display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10,
-    width: 'min(520px, calc(100vw - 64px))', cursor: 'default',
-  },
-  urlRow: { display: 'flex', gap: 6 },
-  urlInput: {
-    flex: 1, minWidth: 0, padding: '5px 10px', borderRadius: 5,
-    border: '1px solid var(--t-frame)', background: 'var(--t-canvas)',
-    color: 'var(--t-text2)', fontSize: 12, fontFamily: 'inherit', outline: 'none',
-  },
-  urlHint: { fontSize: 11, color: 'var(--t-muted)', textAlign: 'center' },
-  urlError: { fontSize: 12, color: 'var(--t-err)', lineHeight: 1.5, textAlign: 'center' },
-
   // JSON editor
   editorRoot: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: 'var(--t-bg)' },
   editorHeader: {
-    display: 'flex', alignItems: 'center', gap: 10,
+    display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10,
     padding: '8px 14px', borderBottom: '1px solid var(--t-border)', flexShrink: 0,
   },
   editorTitle: { fontSize: 13, fontWeight: 600, color: 'var(--t-text)' },

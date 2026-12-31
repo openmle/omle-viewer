@@ -1,8 +1,10 @@
 import { FONT } from '../typography.ts';
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { scalarValue, type InputSpec, type OutputSpec, type Feature } from '@openmle/omle';
 import { JsonView } from '../shared/JsonView.tsx';
-import type { InputFeatureRow } from '../../modelFeatures.ts';
+import { InspectorTabs } from '../shared/InspectorTabs.tsx';
+import { OutputFields } from '../shared/OutputFields.tsx';
+import { FEATURE_PREVIEW_SIZE, type InputFeatureRow } from '../../modelFeatures.ts';
 import type { Selection } from '../../state.ts';
 
 export function InputOutputView({
@@ -16,6 +18,17 @@ export function InputOutputView({
 }) {
   const role = 'role' in spec ? spec.role : undefined;
   const type = spec.type;
+  const compositeOutput = kind === 'output' && internalName !== undefined;
+  const [tab, setTab] = useState<'summary' | 'raw'>('summary');
+  const featureListId = useId();
+  const selectedIndex = selectedFeature ? features.findIndex(({ name, globalIndex }) =>
+    selectedFeature.id === name && (selectedFeature.index === undefined || selectedFeature.index === globalIndex)) : -1;
+  // A new search selection must reveal its row, even after Show less.
+  const [override, setOverride] = useState<{ selection?: Selection; expanded: boolean }>();
+  const expanded = override && override.selection === selectedFeature
+    ? override.expanded : selectedIndex >= FEATURE_PREVIEW_SIZE;
+  const longList = features.length > FEATURE_PREVIEW_SIZE;
+  const visibleFeatures = longList && !expanded ? features.slice(0, FEATURE_PREVIEW_SIZE) : features;
   const content = useRef<HTMLDivElement>(null);
   const highlight = useRef<HTMLLIElement>(null);
   useLayoutEffect(() => {
@@ -43,7 +56,9 @@ export function InputOutputView({
         {role && role !== 'OUTPUT_ROLE_UNSPECIFIED' && <span style={styles.role}>{role}</span>}
       </div>
 
-      <div ref={content} style={styles.content}>
+      {compositeOutput && <InspectorTabs tabs={['summary', 'raw']} active={tab} onChange={setTab} />}
+      <div ref={content} hidden={compositeOutput && tab === 'raw'}
+        style={compositeOutput ? styles.tabContent : styles.content}>
         {spec.description && <p style={styles.desc}>{spec.description}</p>}
 
         {internalName && internalName !== spec.name && (
@@ -60,6 +75,7 @@ export function InputOutputView({
             <Prop k="dtype" v={type?.dtype ?? '—'} />
             <Prop k="shape" v={type?.shape ? `[${type.shape.map(d => d <= 0 ? 'N' : d).join(', ')}]` : '—'} />
           </PropGrid>
+          {'field_names' in spec && <OutputFields key={spec.name} output={spec.name} names={spec.field_names} />}
         </Section>
 
         {'binding' in spec && spec.binding && (
@@ -87,19 +103,31 @@ export function InputOutputView({
         )}
 
         {features.length > 0 && (
-          <Section label={`Features (${features.length})`}>
-            <ol style={styles.features} aria-label="Input features">
-              {features.map(({ feature, name, globalIndex }, i) => {
-                const active = selectedFeature?.id === name &&
-                  (selectedFeature.index === undefined || selectedFeature.index === globalIndex);
+          <Section label={<>
+            Features ({features.length})
+            {longList && <button style={styles.featureToggle} aria-controls={featureListId}
+              aria-expanded={expanded} onClick={() => setOverride({ selection: selectedFeature, expanded: !expanded })}>
+              {expanded ? 'Show less' : 'Show all'}
+            </button>}
+          </>}>
+            <ol id={featureListId} style={styles.features} aria-label="Input features">
+              {visibleFeatures.map(({ feature, name }, i) => {
+                const level = feature.measure_level === 'MEASURE_LEVEL_UNSPECIFIED' ? undefined : feature.measure_level;
+                const count = feature.domain?.discrete?.values?.length ?? 0;
+                const active = i === selectedIndex;
                 return (
                   <li key={i} ref={active ? highlight : undefined} aria-current={active || undefined}
                     style={{ ...styles.featureRow, ...(active && styles.featureRowActive) }}>
                     <div style={styles.featureHeader}>
                       {features.length > 1 && <span style={styles.featureIndex}>{i}</span>}
                       <span style={styles.featureName}>{name}</span>
-                      {feature.measure_level && feature.measure_level !== 'MEASURE_LEVEL_UNSPECIFIED' && (
-                        <span style={styles.featureChip}>{feature.measure_level}</span>
+                      {(level || count > 0) && (
+                        <span style={styles.featureChip}>
+                          {level}
+                          {count > 0 && <span title={count === 1 ? '1 category' : `${count} categories`}>
+                            {level ? ` (${count})` : count}
+                          </span>}
+                        </span>
                       )}
                     </div>
                     <FeatureDetails feature={feature} />
@@ -110,10 +138,17 @@ export function InputOutputView({
           </Section>
         )}
 
-        <Section label="Raw">
-          <JsonView value={spec} />
-        </Section>
+        {!compositeOutput && (
+          <Section label="Raw">
+            <JsonView value={spec} defaultDepth={longList ? 1 : 2} />
+          </Section>
+        )}
       </div>
+      {compositeOutput && tab === 'raw' && (
+        <div style={styles.tabContent}>
+          <JsonView value={spec} />
+        </div>
+      )}
     </div>
   );
 }
@@ -141,18 +176,22 @@ function FeatureDetails({ feature }: { feature: Feature }) {
           ))}
         </div>
       )}
-      {policies.map(([label, policy, replacement]) => {
-        if (!policy) return null;
-        const action = policy.endsWith('_AS_VALUE') && replacement
-          ? 'replace with ' + JSON.stringify(scalarValue(replacement))
-          : policy.slice(policy.indexOf('_') + 1).toLowerCase().replace(/_/g, ' ');
-        return <div key={label}>{label} · {action}</div>;
-      })}
+      {policies.some(([, policy]) => policy) && (
+        <PropGrid>
+          {policies.map(([label, policy, replacement]) => {
+            if (!policy) return null;
+            const action = policy.endsWith('_AS_VALUE') && replacement
+              ? 'replace with ' + JSON.stringify(scalarValue(replacement))
+              : policy.slice(policy.indexOf('_') + 1).toLowerCase().replace(/_/g, ' ');
+            return <Prop key={label} k={label} v={action} />;
+          })}
+        </PropGrid>
+      )}
     </>
   );
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+function Section({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (
     <div style={styles.card}>
       <div style={styles.cardLabel}>{label}</div>
@@ -191,9 +230,17 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)',
   },
   content: { flex: 1, overflowY: 'auto', padding: '16px 20px' },
+  tabContent: { flex: 1, overflowY: 'auto', padding: 16, borderTop: '1px solid var(--t-border)' },
   desc: { color: 'var(--t-text3)', fontSize: 13, lineHeight: 1.6, marginBottom: 16 },
   card: { background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8, padding: '12px 14px', marginBottom: 12 },
-  cardLabel: { fontSize: FONT.small, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8 },
+  cardLabel: {
+    display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4,
+    fontSize: FONT.small, fontWeight: 600, color: 'var(--t-text4)', marginBottom: 8,
+  },
+  featureToggle: {
+    marginLeft: 'auto', padding: '4px 0', background: 'none', border: 0,
+    color: 'var(--t-accent)', cursor: 'pointer', fontSize: FONT.small,
+  },
   propGrid: {
     display: 'grid', gridTemplateColumns: 'fit-content(45%) minmax(0, 1fr)', overflowWrap: 'anywhere', gap: '4px 16px', fontSize: FONT.body,
   },

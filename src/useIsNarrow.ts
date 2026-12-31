@@ -1,13 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/**
- * Width below which the three-column layout stops fitting.
- *
- * The sidebar (240) and inspector (320) are fixed-width, so with the two
- * resize handles they claim 568px before the graph gets any. Under ~840px the
- * centre column is squeezed to nothing and the inspector is pushed off-screen
- * entirely, which is what makes the viewer unusable on a phone.
- */
+// Keep the canvas wide on phones and portrait tablets by using an Inspector drawer.
 export const NARROW_BREAKPOINT = 840;
 
 /** True while the viewport is too narrow for side-by-side panels. */

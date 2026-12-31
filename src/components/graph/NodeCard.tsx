@@ -57,7 +57,7 @@ export function NodeCard({
   node, detail, breakpoint, timing, selected, dimmed, inferenceState, direction = 'LR',
   hovered, onHover, onLeave, onClick, onToggleCollapse, viewer,
 }: NodeCardProps) {
-  const borderColor = inferenceState === 'active' ? 'var(--t-accent2)'
+  const borderColor = inferenceState === 'active' ? 'var(--t-current-step)'
     : inferenceState === 'done' ? 'var(--t-edge-out)'
     : selected || hovered ? COLOR.borderSelected
     : COLOR.border;
@@ -69,6 +69,7 @@ export function NodeCard({
   return (
     <g
       data-node={node.id}
+      aria-current={inferenceState === 'active' ? 'step' : undefined}
       data-heat={timing?.heat}
       data-detail={selected || hovered ? 'full' : detail}
       data-hovered={hovered || undefined}
@@ -84,6 +85,11 @@ export function NodeCard({
         {timing && ` · ${formatDuration(timing.time)} · ${(100 * timing.share).toFixed(1)}% of node time`}
         {node.modelNode?.composite && ' · Double-click to open the composite graph'}
       </title>}
+      {inferenceState === 'active' && (
+        <rect x={node.x} y={node.y} width={node.w} height={node.h} rx={8}
+          fill="none" stroke="var(--t-current-step)" strokeWidth={12} opacity={0.2}
+          vectorEffect="non-scaling-stroke" pointerEvents="none" />
+      )}
       {detail !== 'full' && !hovered && !selected
         ? <CompactCard {...card} overview={detail === 'overview'} inferenceState={inferenceState} />
         : node.kind === 'node'
@@ -257,12 +263,6 @@ function ModelNodeCard({
 
   return (
     <>
-      {/* Inference: active glow */}
-      {inferenceState === 'active' && (
-        <rect x={x - 3} y={y - 3} width={w + 6} height={h + 6} rx={8}
-          fill="none" stroke="var(--t-accent2)" strokeWidth={2} opacity={0.5} />
-      )}
-
       {/* Composite stacked shadow effect */}
       {isComposite && (
         <>

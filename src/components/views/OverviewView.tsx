@@ -1,271 +1,249 @@
-import React from 'react';
-import { modelFeatures } from '../../modelFeatures.ts';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { InputSpec, NamespaceImport, Node, OMLEModel, ValidationIssue } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
+import { inputFeatureRows, modelFeatures, type InputFeatureRow } from '../../modelFeatures.ts';
+import type { Selection } from '../../state.ts';
+import { FrameworkList } from '../shared/FrameworkList.tsx';
+import { nodeIcon } from '../shared/ModelIcon.tsx';
+import { formatTensorShape } from '../shared/tensorValue.ts';
+import { getBodyType } from './NodeView.tsx';
+import { VerificationIcon, VerificationView } from './VerificationView.tsx';
+import './OverviewView.css';
 
-export function OverviewView() {
-  const { state } = useApp();
-  const { model, validation } = state;
+function formatBytes(n: number) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+function ImportRows({ kind, entries }: { kind: 'op' | 'fn'; entries?: NamespaceImport[] }) {
+  return entries?.map(({ namespace, version }, i) => (
+    <div className="overview-import" key={i}>
+      <span className="overview-import-kind">{kind}</span>
+      <code><BreakableName text={namespace} /></code>
+      {version && <small>{version}</small>}
+    </div>
+  ));
+}
+
+function BreakableName({ text }: { text: string }) {
+  return text.split(/([_.-])/).map((part, i) =>
+    i % 2 ? <Fragment key={i}>{part}<wbr /></Fragment> : part);
+}
+
+function Metadata({ model }: { model: OMLEModel }) {
+  const { state: { fileSize, fileSizeEstimated } } = useApp();
+  const m = model.metadata;
+  return (
+    <details open>
+      <summary>Metadata</summary>
+      <dl className="overview-metadata">
+        {m?.name && <><dt>Name</dt><dd>{m.name}</dd></>}
+        {fileSize != null && <><dt>Size</dt><dd>{formatBytes(fileSize)}{fileSizeEstimated && ' est.'}</dd></>}
+        {m?.version && <><dt>Version</dt><dd>{m.version}</dd></>}
+        <dt>Format</dt><dd>{m?.format_version ?? '—'}</dd>
+        {m?.timestamp && <><dt>Timestamp</dt><dd>{m.timestamp}</dd></>}
+        {m?.producer && <><dt>Producer</dt><dd>{m.producer} {m.producer_version && <BreakableName text={m.producer_version} />}</dd></>}
+        {!!m?.source_frameworks?.length && <>
+          <dt>Framework</dt><dd><FrameworkList frameworks={m.source_frameworks} /></dd>
+        </>}
+        {!!(model.operator_imports?.length || model.function_imports?.length) && <>
+          <dt>Imports</dt>
+          <dd>
+            <ImportRows kind="op" entries={model.operator_imports} />
+            <ImportRows kind="fn" entries={model.function_imports} />
+          </dd>
+        </>}
+      </dl>
+    </details>
+  );
+}
+
+// Large lists are mounted on first expansion. Keep their state when a parent closes.
+const PAGE_SIZE = 50;
+function Group<T>({ label, items, children }: {
+  label: string; items?: T[]; children: (item: T, index: number) => ReactNode;
+}) {
+  const [limit, setLimit] = useState(0);
+  const count = items?.length;
+  if (!count) return null;
+  return (
+    <details onToggle={e => { if (e.currentTarget.open && !limit) setLimit(PAGE_SIZE); }}>
+      <summary>{label}<span className="overview-count">{count}</span></summary>
+      {limit > 0 && <div className="overview-list">
+        {items.slice(0, limit).map(children)}
+        {count > limit && <button className="overview-item" onClick={() => setLimit(limit + PAGE_SIZE)}>
+          Show {Math.min(count - limit, PAGE_SIZE)} more
+        </button>}
+      </div>}
+    </details>
+  );
+}
+
+function Item({ selection, icon, label, badge }: {
+  selection: Selection; icon: ReactNode; label?: string; badge?: string;
+}) {
+  const { dispatch } = useApp();
+  const onGraph = ['input', 'feature', 'output', 'node'].includes(selection.kind);
+  return (
+    <button className="overview-item" title={label ?? selection.id}
+      onClick={() => dispatch({ type: onGraph ? 'LOCATE' : 'SET_SELECTION', selection })}>
+      <span className="overview-item-label">
+        <span className="overview-item-icon" aria-hidden="true">{icon}</span>
+        <BreakableName text={label ?? selection.id} />
+      </span>
+      {badge && <small>{badge}</small>}
+    </button>
+  );
+}
+
+function InputItem({ input, index, features = [] }: {
+  input: InputSpec; index: number; features?: InputFeatureRow[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const item = <Item icon="→" selection={{ kind: 'input', id: input.name, index }} badge={input.type?.dtype} />;
+  if (features.length < 2) return item;
+  const label = `${expanded ? 'Hide' : 'Show'} ${features.length} features for ${input.name}`;
+  return <>
+    <div className="overview-input">
+      {item}
+      <button className="overview-feature-toggle" aria-label={label} title={label}
+        aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
+        <span className="overview-count">{features.length}</span>
+      </button>
+    </div>
+    <div id={listId} className="overview-list" hidden={!expanded}>
+      {expanded && features.map(({ name: id, globalIndex: i }) =>
+        <Item key={i + '/' + id} icon="ƒ" selection={{ kind: 'feature', id, index: i }} />)}
+    </div>
+  </>;
+}
+
+function NodeItem({ node, path = [] }: { node: Node; path?: string[] }) {
+  return <>
+    <Item icon={nodeIcon(node, 13)} selection={{ kind: 'node', id: node.name, compositePath: path }}
+      badge={getBodyType(node)} />
+    <Group label="Child nodes" items={node.composite?.nodes}>
+      {child => <NodeItem key={child.name} node={child} path={[...path, node.name]} />}
+    </Group>
+  </>;
+}
+
+function ModelContents({ model }: { model: OMLEModel }) {
+  const { inputs, targets, outputs, nodes, functions } = model;
+  const features = useMemo(() => inputFeatureRows(modelFeatures(model)), [model]);
+  return (
+    <details open>
+      <summary>Model</summary>
+      <nav aria-label="Model contents">
+        <Group label="Inputs" items={inputs}>
+          {(input, index) => <InputItem key={input.name} input={input} index={index} features={features.get(input.name)} />}
+        </Group>
+        <Group label="Targets" items={targets}>
+          {({ name, kind }, index) => <Item key={name} icon="◎" selection={{ kind: 'target', id: name, index }}
+            badge={kind !== 'TARGET_KIND_UNSPECIFIED' ? kind : undefined} />}
+        </Group>
+        <Group label="Outputs" items={outputs}>
+          {({ name, type }, index) => <Item key={name} icon="←" selection={{ kind: 'output', id: name, index }} badge={type?.dtype} />}
+        </Group>
+        <Group label="Nodes" items={nodes}>
+          {node => <NodeItem key={node.name} node={node} />}
+        </Group>
+        <Group label="Functions" items={functions}>
+          {({ name }, index) => <Item key={name} icon="λ" selection={{ kind: 'function', id: name, index }} />}
+        </Group>
+      </nav>
+    </details>
+  );
+}
+
+function EmbeddedData({ model }: { model: OMLEModel }) {
+  const { verification } = useApp();
+  const samples = model.sample_inputs?.cases;
+  const warmup = model.warmup?.cases;
+  const cases = model.verification?.cases;
+  const tensors = model.tensor_entries;
+  if (!samples?.length && !warmup?.length && !cases?.length && !tensors?.length) return null;
+  return (
+    <details open>
+      <summary>Embedded data</summary>
+      <nav aria-label="Embedded data">
+        <Group label="Samples" items={samples}>
+          {({ description }, index) => <Item key={index} icon="▶" label={description || `Sample ${index + 1}`}
+            selection={{ kind: 'sample_input', id: String(index), index }} />}
+        </Group>
+        <Group label="Warmup" items={warmup}>
+          {({ description, repeat }, index) => <Item key={index} icon="⚡" label={description || `Case ${index + 1}`}
+            selection={{ kind: 'warmup', id: String(index), index }} badge={repeat != null ? '×' + repeat : undefined} />}
+        </Group>
+        <Group label="Verification cases" items={cases}>
+          {({ description }, index) => <Item key={index} icon={<VerificationIcon result={verification.results[index]} />}
+            label={description || `Case ${index + 1}`} selection={{ kind: 'verification', id: String(index), index }} />}
+        </Group>
+        <Group label="Tensors" items={tensors}>
+          {({ id, dense, sparse }, index) => <Item key={id} icon={sparse ? '⋯' : '▦'}
+            selection={{ kind: 'tensor', id, index }}
+            badge={formatTensorShape((dense ?? sparse)?.type?.shape)} />}
+        </Group>
+      </nav>
+    </details>
+  );
+}
+
+function Issues({ issues }: { issues: ValidationIssue[] }) {
+  if (!issues.length) return null;
+  const severity = issues[0].severity;
+  return <details open={severity === 'error'} className="overview-issues">
+    <summary className={severity}>{issues.length} {severity}{issues.length === 1 ? '' : 's'}</summary>
+    {issues.map(({ path, message }, i) => (
+      <div key={i} data-inspector-section={severity + '-' + i} tabIndex={-1}>
+        <code>{path}</code>{message}
+      </div>
+    ))}
+  </details>;
+}
+
+export function OverviewView({ visible }: { visible: boolean }) {
+  const { state: { model, validation, selection, showJsonEditor }, dispatch } = useApp();
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = body.current;
+    if (!visible || !box || !selection?.section) return;
+    const target = box.querySelector<HTMLElement>('[data-inspector-section="' + selection.section + '"]');
+    if (!target) return;
+    // A log link can point inside two collapsed sections. Reveal both before scrolling.
+    for (let el = target.closest('details'); el; el = el.parentElement?.closest('details') ?? null) {
+      el.open = true;
+    }
+    target.focus({ preventScroll: true });
+    box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+  }, [visible, selection]);
   if (!model) return null;
-
-  const meta = model.metadata;
-
   return (
-    <div style={styles.root}>
-      <h2 style={styles.title}>{meta?.name || 'Unnamed Model'}</h2>
-      {meta?.doc_string && <p style={styles.docString}>{meta.doc_string}</p>}
-
-      <Section label="Metadata">
-        <PropGrid>
-          {meta?.format_version && <Prop k="Format version" v={meta.format_version} />}
-          {meta?.producer && <Prop k="Producer" v={`${meta.producer}${meta.producer_version ? ` v${meta.producer_version}` : ''}`} />}
-          {(meta?.source_frameworks?.length ?? 0) > 0 && (
-            meta!.source_frameworks!.map((sf, i) => (
-              <Prop key={i} k="Source framework" v={`${sf.name ?? ''}${sf.version ? ` v${sf.version}` : ''}${sf.role ? ` (${sf.role})` : ''}`} />
-            ))
-          )}
-        </PropGrid>
-        {meta?.attributes && Object.keys(meta.attributes).length > 0 && (
-          <PropGrid>
-            {Object.entries(meta.attributes).map(([k, v]) => (
-              <Prop key={k} k={k} v={v} />
-            ))}
-          </PropGrid>
-        )}
-      </Section>
-
-      <Section label="Graph statistics">
-        <StatGrid>
-          <Stat value={model.inputs?.length ?? 0} label="Inputs" />
-          <Stat value={model.outputs?.length ?? 0} label="Outputs" />
-          <Stat value={model.nodes?.length ?? 0} label="Nodes" />
-          <Stat value={model.tensor_entries?.length ?? 0} label="Tensors" />
-          {modelFeatures(model).length > 0 && (
-            <Stat value={modelFeatures(model).length} label="Features" />
-          )}
-          {model.targets && model.targets.length > 0 && (
-            <Stat value={model.targets.length} label="Targets" />
-          )}
-          {model.functions && model.functions.length > 0 && (
-            <Stat value={model.functions.length} label="Functions" />
-          )}
-        </StatGrid>
-      </Section>
-
-      {model.nodes && model.nodes.length > 0 && (
-        <Section label="Node types">
-          <NodeTypeSummary nodes={model.nodes} />
-        </Section>
-      )}
-
-      {(model.operator_imports?.length ?? 0) > 0 && (
-        <Section label="Operator imports">
-          <div style={styles.tagList}>
-            {model.operator_imports!.map(ns => (
-              <Tag key={ns.namespace} label={`${ns.namespace} ${ns.version ?? ''}`} />
-            ))}
-          </div>
-        </Section>
-      )}
-
-      {validation && (
-        <Section label="Validation">
-          {validation.valid ? (
-            <div style={styles.validBadge}>✓ Valid</div>
-          ) : (
-            <div style={styles.errorBadge}>{validation.errors.length} error(s)</div>
-          )}
-          {validation.warnings.length > 0 && (
-            <div style={styles.warnBadge}>{validation.warnings.length} warning(s)</div>
-          )}
-          {validation.errors.slice(0, 5).map((e, i) => (
-            <div key={i} style={styles.issueRow}>
-              <span style={styles.issueCode}>[{e.path}]</span>
-              <span style={styles.issueMsg}>{e.message}</span>
-            </div>
-          ))}
-        </Section>
-      )}
+    <div ref={body} className="model-overview" hidden={!visible}>
+      <Metadata model={model} />
+      <div className="overview-model">
+        <button className="overview-json" aria-expanded={showJsonEditor}
+          title={showJsonEditor ? 'Close model JSON' : 'View model JSON'}
+          onClick={() => dispatch({ type: 'SET_JSON_EDITOR', visible: !showJsonEditor })}>
+          {showJsonEditor ? 'Close JSON' : 'View JSON'}
+        </button>
+        <ModelContents model={model} />
+      </div>
+      <EmbeddedData model={model} />
+      <VerificationView />
+      {validation && <details open={!validation.valid} data-inspector-section="validation" tabIndex={-1}>
+        <summary>Validation
+          <span className={!validation.valid ? 'error' : validation.warnings.length ? 'warning' : 'valid'}>
+            {!validation.valid ? '✕ Invalid' : validation.warnings.length
+              ? validation.warnings.length + (validation.warnings.length === 1 ? ' warning' : ' warnings') : '✓ Valid'}
+          </span>
+        </summary>
+        {validation.valid && !validation.warnings.length && <p>No errors or warnings.</p>}
+        <Issues issues={validation.errors} />
+        <Issues issues={validation.warnings} />
+      </details>}
     </div>
   );
 }
-
-function NodeTypeSummary({ nodes }: { nodes: import('@openmle/omle').Node[] }) {
-  const counts = new Map<string, number>();
-  for (const n of nodes) {
-    const type = nodeBodyLabel(n);
-    counts.set(type, (counts.get(type) ?? 0) + 1);
-  }
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-      {[...counts.entries()].map(([type, count]) => (
-        <Tag key={type} label={`${type} × ${count}`} />
-      ))}
-    </div>
-  );
-}
-
-function nodeBodyLabel(node: import('@openmle/omle').Node): string {
-  if (node.tree) return 'Tree';
-  if (node.tree_ensemble) return 'TreeEnsemble';
-  if (node.linear) return 'Linear';
-  if (node.neural_network) return 'NeuralNetwork';
-  if (node.naive_bayes) return 'NaiveBayes';
-  if (node.clustering) return 'Clustering';
-  if (node.svm) return 'SVM';
-  if (node.composite) return 'Composite';
-  return node.op ? `${node.domain ?? ''}::${node.op}` : 'Generic';
-}
-
-// ── Small components ──────────────────────────────────────────────────────────
-
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div style={styles.section}>
-      <div style={styles.sectionLabel}>{label}</div>
-      {children}
-    </div>
-  );
-}
-
-function PropGrid({ children }: { children: React.ReactNode }) {
-  return <div style={styles.propGrid}>{children}</div>;
-}
-
-function Prop({ k, v }: { k: string; v: string | number }) {
-  return (
-    <>
-      <span style={styles.propKey}>{k}</span>
-      <span style={styles.propVal}>{v}</span>
-    </>
-  );
-}
-
-function StatGrid({ children }: { children: React.ReactNode }) {
-  return <div style={styles.statGrid}>{children}</div>;
-}
-
-function Stat({ value, label }: { value: number; label: string }) {
-  return (
-    <div style={styles.statCard}>
-      <div style={styles.statValue}>{value}</div>
-      <div style={styles.statLabel}>{label}</div>
-    </div>
-  );
-}
-
-function Tag({ label }: { label: string }) {
-  return <span style={styles.tag}>{label}</span>;
-}
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-const styles: Record<string, React.CSSProperties> = {
-  root: {
-    padding: '24px 28px',
-    overflowY: 'auto',
-    height: '100%',
-    boxSizing: 'border-box',
-  },
-  title: {
-    margin: 0,
-    fontSize: 20,
-    fontWeight: 700,
-    color: 'var(--t-text)',
-    marginBottom: 6,
-  },
-  docString: {
-    color: 'var(--t-text3)',
-    fontSize: 13,
-    lineHeight: 1.6,
-    marginBottom: 16,
-  },
-  section: {
-    marginBottom: 24,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: 700,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-    color: 'var(--t-text4)',
-    marginBottom: 10,
-  },
-  propGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'max-content 1fr',
-    gap: '4px 16px',
-    fontSize: 12,
-    marginBottom: 8,
-  },
-  propKey: { color: 'var(--t-accent)', fontWeight: 600 },
-  propVal: { color: 'var(--t-text2)', fontFamily: 'monospace' },
-  statGrid: {
-    display: 'flex',
-    gap: 10,
-    flexWrap: 'wrap',
-  },
-  statCard: {
-    background: 'var(--t-surface)',
-    border: '1px solid var(--t-frame)',
-    borderRadius: 8,
-    padding: '10px 16px',
-    textAlign: 'center',
-    minWidth: 64,
-  },
-  statValue: { fontSize: 22, fontWeight: 700, color: 'var(--t-accent2)' },
-  statLabel: { fontSize: 10, color: 'var(--t-text4)', marginTop: 2 },
-  tagList: { display: 'flex', flexWrap: 'wrap', gap: 6 },
-  tag: {
-    background: 'var(--t-chip)',
-    border: '1px solid var(--t-frame)',
-    borderRadius: 12,
-    padding: '2px 10px',
-    fontSize: 11,
-    color: 'var(--t-text3)',
-    fontFamily: 'monospace',
-  },
-  validBadge: {
-    display: 'inline-block',
-    background: 'var(--t-ok-bg)',
-    border: '1px solid var(--t-edge-out)',
-    borderRadius: 6,
-    padding: '4px 12px',
-    fontSize: 12,
-    color: 'var(--t-ok)',
-    marginBottom: 8,
-  },
-  errorBadge: {
-    display: 'inline-block',
-    background: 'var(--t-err-bg)',
-    border: '1px solid var(--t-err)',
-    borderRadius: 6,
-    padding: '4px 12px',
-    fontSize: 12,
-    color: 'var(--t-err)',
-    marginBottom: 8,
-    marginRight: 8,
-  },
-  warnBadge: {
-    display: 'inline-block',
-    background: 'var(--t-warn-bg)',
-    border: '1px solid var(--t-node-warn-b)',
-    borderRadius: 6,
-    padding: '4px 12px',
-    fontSize: 12,
-    color: 'var(--t-warn)',
-    marginBottom: 8,
-  },
-  issueRow: {
-    display: 'flex',
-    gap: 10,
-    fontSize: 11,
-    marginTop: 6,
-    lineHeight: 1.4,
-  },
-  issueCode: {
-    fontFamily: 'monospace',
-    color: 'var(--t-accent)',
-    flexShrink: 0,
-  },
-  issueMsg: { color: 'var(--t-text3)' },
-};

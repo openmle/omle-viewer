@@ -12,6 +12,7 @@ import type { Tree, TreeEnsemble } from '@openmle/omle';
 import { tensorToData } from '@openmle/omle';
 import { tvTensor } from '../shared/tensorValue.ts';
 import { useModelStep } from './useModelStep.ts';
+import { decisionNodes } from './modelData.ts';
 import { useApp } from '../../App.tsx';
 
 const NODE_W = 140;
@@ -58,8 +59,8 @@ export function TreeViewer({ treeIndex, tree, ensemble, featureNames = [], input
     const ensembleExplain = step.explain;
     const item = ensembleExplain.trees.find((it: import('@openmle/omle').TreeExplainItem) => it.treeIndex === treeIndex);
     if (!item) return new Set();
-    return new Set((item.path as import('@openmle/omle').TreePathStep[]).map(s => s.nodeIndex));
-  }, [step, treeIndex, isolation]);
+    return decisionNodes(tree, item.path);
+  }, [step, treeIndex, isolation, tree]);
 
   const nodeCount = tree.num_nodes ?? tree.node_kind?.length ?? 0;
   const [roots, setRoots] = useState<number[]>([]);
@@ -156,24 +157,26 @@ export function TreeViewer({ treeIndex, tree, ensemble, featureNames = [], input
     ['Task',       taskType ?? '—'],
     ['Features',   featureNames.length > 0 ? String(featureNames.length) : '—'],
     ['Nodes',      String(nodeCount)],
+    ['Leaves',     String(tree.node_kind?.filter(kind => kind === 'LEAF').length ?? '—')],
     ['Leaf width', String(leafWidth)],
     ...(inputLabel ? [['Input', inputLabel] as [string, string]] : []),
   ];
 
   return (
-    <div style={styles.root}>
+    <div className="viewer tree-view">
       {!isolation && <ModelHeader kind="tree"
         chart={nodeCount > 1 && <SplitChart trees={[tree]} names={featureNames} />} title={standalone ? undefined : `Tree #${treeIndex}`} facts={propsBar} />}
 
-      {(canExplore || pathNodeIdxSet.size > 0) && <div className="tree-controls" style={styles.header}>
+      {(canExplore || pathNodeIdxSet.size > 0) && <div className="tree-controls tx-tools">
         {isolation && <span style={styles.headerTitle}>Tree #{treeIndex}</span>}
         {canExplore && <>
+          {roots.length > 1 && <button onClick={() => setRoots([])}>Root</button>}
           {roots.length > 0 && <button onClick={() => setRoots(roots.slice(0, -1))}>↑ Parent</button>}
           <button onClick={() => { setRoots([]); setFull(!full); }}>
             {full ? 'Explore branches' : nodeCount > MAX_NODES_FULL ? 'Show more levels' : 'Full tree'}
           </button>
           {preview && layout.some(n => n.left == null && !n.isLeaf) &&
-            <span style={styles.headerMeta}>Select a branch to expand</span>}
+            <span className="tree-hint">Select a branch to expand</span>}
         </>}
         {clipped && (
           <span style={styles.clipped}>
@@ -188,10 +191,10 @@ export function TreeViewer({ treeIndex, tree, ensemble, featureNames = [], input
       {/* Canvas — containerRef lives here so clientWidth/Height reflect the SVG area */}
       <div ref={containerRef} style={styles.canvas}>
         {/* Toolbar */}
-        <div style={styles.toolbar}>
-          <button title="Zoom in" aria-label="Zoom in" style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.min(v.scale * 1.2, 4) }))}>+</button>
-          <button title="Zoom out" aria-label="Zoom out" style={styles.toolBtn} onClick={() => setVt(v => ({ ...v, scale: Math.max(v.scale / 1.2, 0.06) }))}>−</button>
-          <button title="Fit to view" aria-label="Fit to view" style={styles.toolBtn} onClick={handleFit}>⊡</button>
+        <div className="tree-zoom">
+          <button title="Zoom in" aria-label="Zoom in" onClick={() => setVt(v => ({ ...v, scale: Math.min(v.scale * 1.2, 4) }))}>+</button>
+          <button title="Zoom out" aria-label="Zoom out" onClick={() => setVt(v => ({ ...v, scale: Math.max(v.scale / 1.2, 0.06) }))}>−</button>
+          <button title="Fit to view" aria-label="Fit to view" onClick={handleFit}>⊡</button>
         </div>
 
         {/* SVG */}
@@ -227,7 +230,7 @@ export function TreeViewer({ treeIndex, tree, ensemble, featureNames = [], input
         </svg>
 
         {/* Scale indicator */}
-        <div style={styles.scale}>{Math.round(vt.scale * 100)}%</div>
+        <div className="tree-scale">{Math.round(vt.scale * 100)}%</div>
       </div>
     </div>
   );
@@ -401,35 +404,9 @@ function leafLines(idx: number, arrays: TreeArrays): { line1: string; line2: str
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 const styles: Record<string, React.CSSProperties> = {
-  root: {
-    display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden',
-    background: 'var(--t-canvas)', position: 'relative',
-    fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
-  },
-
-
-  header: {
-    display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-    padding: '8px 16px',
-    borderBottom: '1px solid var(--t-line)',
-    flexShrink: 0,
-  },
   headerTitle: { fontSize: 14, fontWeight: 700, color: 'var(--t-accent2)' },
-  headerMeta:  { fontSize: 11, color: 'var(--t-text4)' },
   clipped:     { fontSize: 11, color: 'var(--t-warn)', background: 'var(--t-warn-bg)', border: '1px solid var(--t-node-warn-b)', borderRadius: 4, padding: '2px 8px' },
   pathHint:    { fontSize: 11, color: 'var(--t-accent)', background: 'var(--t-accent-bg)', border: '1px solid var(--t-frame)', borderRadius: 4, padding: '2px 8px' },
   canvas: { flex: 1, position: 'relative', overflow: 'hidden', minHeight: 0 },
-  toolbar: {
-    position: 'absolute', top: 10, left: 10, zIndex: 10,
-    display: 'flex', flexDirection: 'column', gap: 2,
-    background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8,
-    padding: 4, boxShadow: '0 2px 8px var(--t-node-shadow)',
-  },
-  toolBtn: {
-    background: 'none', border: 'none', cursor: 'pointer', color: 'var(--t-text4)',
-    fontSize: 14, width: 28, height: 28, borderRadius: 5,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-  },
   svg: { position: 'absolute', inset: 0, width: '100%', height: '100%' },
-  scale: { position: 'absolute', bottom: 12, left: 12, fontSize: 10, color: 'var(--t-faint)', fontFamily: 'monospace', zIndex: 10 },
 };

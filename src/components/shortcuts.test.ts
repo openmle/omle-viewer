@@ -7,8 +7,9 @@ test.each([
   ['Win32', 'Ctrl+'],
   ['Linux x86_64', 'Ctrl+'],
   ['', 'Ctrl+'],
-])('uses the platform modifier for search and JSON loading on %s', (platform, modifier) => {
+])('uses the platform modifier for opening, searching and JSON loading on %s', (platform, modifier) => {
   const keys = shortcutsFor(platform);
+  expect(keys.openFile.props.title).toBe(`Open model file (${modifier}O)`);
   expect(keys.search.props.title).toBe(`Search model (${modifier}K)`);
   expect(keys.loadJson.props.title).toBe(`Load model (${modifier}Enter)`);
 });

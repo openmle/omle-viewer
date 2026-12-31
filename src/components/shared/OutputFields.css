@@ -1,0 +1,29 @@
+.output-fields {
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 6px;
+  padding-inline-start: 18px;
+  font-size: 12px;
+}
+.output-fields button {
+  display: block;
+  margin: 4px 0 0 auto;
+  background: none;
+  border: 0;
+  color: var(--t-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.output-fields button:hover { text-decoration: underline; }
+.output-fields ol {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--t-canvas);
+  color: var(--t-text2);
+  font-family: monospace;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.output-fields li::marker { color: var(--t-muted); }

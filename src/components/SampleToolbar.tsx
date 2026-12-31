@@ -6,11 +6,13 @@ interface Props {
   index: number;
   onSelect: (index: number) => void;
   onReset: () => void;
+  onGenerate?: () => void;
+  generateDisabled?: boolean;
   source?: ReactNode;
   children: ReactNode;
 }
 
-export function SampleToolbar({ samples, index, onSelect, onReset, source, children }: Props) {
+export function SampleToolbar({ samples, index, onSelect, onReset, onGenerate, generateDisabled, source, children }: Props) {
   const description = samples[index]?.description;
   return (
     <div className="sample-toolbar">
@@ -23,6 +25,10 @@ export function SampleToolbar({ samples, index, onSelect, onReset, source, child
         {description && <span className="sample-description" title={description}>{description}</span>}
       </>)}
       <button title={source ? 'Restore verification inputs' : samples.length ? 'Restore this sample' : 'Restore initial values'} onClick={onReset}>Reset</button>
+      {onGenerate && <button title="Generate a random input and run inference" aria-label="Generate"
+        disabled={generateDisabled} onClick={onGenerate}>
+        ⚄<span className="generate-label"> Generate</span>
+      </button>}
       <div className="sample-actions">{children}</div>
     </div>
   );

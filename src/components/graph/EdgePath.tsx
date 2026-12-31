@@ -140,6 +140,7 @@ function EdgeTooltip({ x, y, edge, tensor }: { x: number; y: number; edge: GEdge
   const lines: Array<{ label: string; value: string }> = [
     { label: 'name', value: edge.valueName },
   ];
+  if (edge.fields) lines.push({ label: 'fields', value: edge.fields.join(', ') });
   if (tensor) {
     lines.push({ label: 'dtype', value: tensor.dtype }, { label: 'shape', value: '[' + tensor.shape.join(', ') + ']' });
   } else if (edge.type) {

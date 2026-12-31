@@ -3,6 +3,73 @@ import { initialState, reducer, type AppState, type Selection } from './state.ts
 
 const node = (id: string): Selection => ({ kind: 'node', id });
 
+describe('Inspector overview', () => {
+  const load = (state: AppState) => reducer(state, {
+    type: 'LOAD_MODEL', fileName: 'pipeline.omle', model: {},
+    validation: { valid: true, errors: [], warnings: [], issues: [] },
+  });
+  const overview: Selection = { kind: 'overview', id: 'overview' };
+
+  it('returns from a tree to the graph on Inspector Back without discarding toolbar history', () => {
+    const selected = reducer(load(initialState), { type: 'SET_SELECTION', selection: node('forest') });
+    const ensemble = reducer(selected, { type: 'NAV_PUSH', entry: {
+      label: 'Forest', view: { kind: 'tree_ensemble', nodeName: 'forest', compositePath: [] },
+    } });
+    const tree = reducer(ensemble, { type: 'NAV_PUSH', entry: {
+      label: 'Tree', view: { kind: 'tree', nodeName: 'forest', compositePath: [], treeIndex: 2 },
+    } });
+    const back = reducer(tree, { type: 'SELECTION_BACK' });
+    expect(back).toMatchObject({ selection: overview, navCursor: 0, selectionCursor: 0 });
+    expect(back.navHistory).toBe(tree.navHistory);
+    expect(back.selectionHistory).toBe(tree.selectionHistory);
+    expect(reducer(back, { type: 'NAV_FORWARD' }).navCursor).toBe(1);
+    expect(reducer(back, { type: 'SELECTION_FORWARD' })).toMatchObject({ selection: node('forest'), navCursor: 0 });
+  });
+
+  it('leaves a transformation on Inspector Forward and restores a previous composite on Back', () => {
+    const child = { ...node('join'), compositePath: ['prep'] };
+    const nested = reducer(load(initialState), { type: 'LOCATE', selection: child });
+    const top = reducer(nested, { type: 'LOCATE', selection: { kind: 'input', id: 'data' } });
+    const back = reducer(top, { type: 'SELECTION_BACK' });
+    expect(back.navHistory[back.navCursor].view).toEqual({ kind: 'composite', compositePath: ['prep'] });
+    const detail = reducer(back, { type: 'NAV_PUSH', entry: {
+      label: 'Join', view: { kind: 'Concat', nodeName: 'join', compositePath: ['prep'] },
+    } });
+    const forward = reducer(detail, { type: 'SELECTION_FORWARD' });
+    expect(forward).toMatchObject({ selection: top.selection, navCursor: 0, selectionCursor: 2 });
+    expect(reducer(forward, { type: 'SELECTION_BACK' })).toMatchObject({ selection: child, navCursor: 1 });
+  });
+
+  it('closes the JSON editor when a model is loaded, replaced or closed', () => {
+    const open = (state: AppState) => reducer(state, { type: 'SET_JSON_EDITOR', visible: true });
+    const loaded = load(open(initialState));
+    expect(loaded.showJsonEditor).toBe(false);
+    const editing = open(loaded);
+    expect(editing.showJsonEditor).toBe(true);
+    expect(reducer(editing, { type: 'SET_JSON_EDITOR', visible: false })).toEqual(loaded);
+    expect(load(editing).showJsonEditor).toBe(false);
+    expect(reducer(editing, { type: 'CLEAR_MODEL' }).showJsonEditor).toBe(false);
+  });
+
+  it('keeps the current graph when returning Home from a nested node', () => {
+    const selection: Selection = { kind: 'node', id: 'scale', compositePath: ['prep'] };
+    const selected = reducer(load(initialState), { type: 'LOCATE', selection });
+    const home = reducer(selected, { type: 'SET_SELECTION', selection: overview });
+    expect(home.navHistory[home.navCursor].view).toEqual({ kind: 'composite', compositePath: ['prep'] });
+    const back = reducer(home, { type: 'SELECTION_BACK' });
+    expect(back.selection).toEqual(selection);
+    expect(reducer(back, { type: 'SELECTION_FORWARD' }).selection).toEqual(overview);
+  });
+
+  it('resets the overview and selection history when a replacement file has the same name', () => {
+    const first = reducer(load(initialState), { type: 'SET_SELECTION', selection: node('old') });
+    const second = load(first);
+    expect(second.modelRevision).not.toBe(first.modelRevision);
+    expect(second.selectionHistory).toEqual([overview]);
+    expect(second.selection).toEqual(overview);
+  });
+});
+
 describe('SET_STEP_SELECTION', () => {
   const userPicked: AppState = reducer(initialState, { type: 'SET_SELECTION', selection: node('a') });
 
@@ -49,22 +116,22 @@ describe('panel visibility', () => {
     const prior = { ...initialState, inspectorWidth: 390, inferenceInputJson: 'draft', bottomTab: 'debug' as const };
     let state = reducer(prior, { type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: false });
     state = reducer(state, { type: 'SET_STEP_SELECTION', selection: node('step') });
-    expect(state.panels).toEqual({ sidebar: true, bottom: true, inspector: false });
+    expect(state.panels).toEqual({ bottom: true, inspector: false });
     state = reducer(state, { type: 'SET_PANEL_VISIBLE', panel: 'inspector', visible: true });
     expect(state).toMatchObject({ panels: prior.panels, selection: node('step'), inspectorWidth: 390,
       bottomTab: 'debug', inferenceInputJson: 'draft' });
   });
 
   it('opens only the bottom panel when sending a verification case to Debug', () => {
-    const hidden = { ...initialState, panels: { sidebar: false, bottom: false, inspector: false } };
+    const hidden = { ...initialState, panels: { bottom: false, inspector: false } };
     const state = reducer(hidden, { type: 'REPLACE_DEBUG_INPUT', json: 'batch', verificationIndex: 0 });
-    expect(state.panels).toEqual({ sidebar: false, bottom: true, inspector: false });
+    expect(state.panels).toEqual({ bottom: true, inspector: false });
     expect(state.bottomTab).toBe('debug');
   });
 });
 
 it('closes a model and clears playback and navigation without changing hidden panels', () => {
-  const panels = { sidebar: false, bottom: false, inspector: false };
+  const panels = { bottom: false, inspector: false };
   const open = reducer({ ...initialState, model: {}, panels, inferenceSteps: [], inferenceStepIdx: 0 },
     { type: 'NAV_PUSH', entry: { view: { kind: 'composite', compositePath: ['prep'] }, label: 'prep' } });
   const closed = reducer(open, { type: 'CLEAR_MODEL' });
@@ -86,6 +153,19 @@ describe('composite debug navigation', () => {
   const parent = reducer(run, { type: 'SET_INFERENCE_STEP_IDX', idx: 1 });
   const open = (state: AppState, path: string[]) => reducer(state, {
     type: 'NAV_PUSH', entry: { view: { kind: 'composite', compositePath: path }, label: path[path.length - 1] },
+  });
+
+  it('keeps the playback position when leaving a dedicated viewer within a composite', () => {
+    const inside = open(parent, ['prep']);
+    const selection = { ...node('assemble'), compositePath: ['prep'] };
+    const viewed = reducer(reducer(inside, { type: 'SET_SELECTION', selection }), {
+      type: 'NAV_PUSH', entry: { label: 'Join', view: { kind: 'Concat', nodeName: 'assemble', compositePath: ['prep'] } },
+    });
+    const back = reducer(viewed, { type: 'SELECTION_BACK' });
+    expect(back).toMatchObject({ navCursor: 1, selection: inside.selection, inferenceStepIdx: inside.inferenceStepIdx });
+    expect(reducer(back, { type: 'SELECTION_FORWARD' })).toMatchObject({
+      navCursor: 1, selection, inferenceStepIdx: inside.inferenceStepIdx,
+    });
   });
 
   it('supports a direct jump past a composite and starts a drilled graph at the first child regardless of parent index', () => {
