@@ -1,17 +1,19 @@
 import type { ViewerKind } from './modelViewer.ts';
 import bundledPaths from './exampleModels.json';
 
-const REPO = 'https://github.com/openmle/omle-models';
-export const EXAMPLES_REPO = REPO + '/tree/main/models';
+export const EXAMPLES_REPO = 'https://github.com/openmle/omle-models';
 export const EXAMPLES_ROOT = 'https://raw.githubusercontent.com/openmle/omle-models/main/models/';
 export const PAGE_SIZE = 6;
 
 const tasks = new Map([
-  ['classification', 'Classification'], ['regression', 'Regression'], ['clustering', 'Clustering'],
+  ['classification', 'Classification'], ['regression', 'Regression'], ['clustering', 'Clustering'], ['ranking', 'Ranking'],
   ['anomaly-detection', 'Anomaly detection'], ['association-rules', 'Association rules'],
 ]);
 const datasets = new Map([
   ['adult', 'Adult Census Income'], ['breast-cancer', 'Breast Cancer Wisconsin'],
+  ['bank-marketing', 'Bank Marketing'], ['sms-spam', 'SMS Spam Collection'], ['nyc-taxi', 'NYC Taxi'],
+  ['weekly-sales', 'Sales Transactions Weekly'],
+  ['credit-card-fraud', 'Credit Card Fraud'], ['telco-churn', 'Telco Customer Churn'],
   ['banknote', 'Banknote Authentication'], ['penguins', 'Palmer Penguins'],
   ['digits', 'Handwritten Digits'], ['blobs', 'Synthetic Blobs'], ['auto-mpg', 'Auto MPG'],
 ]);
@@ -21,6 +23,7 @@ const frameworks = new Map([
 ]);
 const algorithms = new Map<string, [string, ViewerKind]>([
   ['random-forest', ['Random Forest', 'tree_ensemble']],
+  ['gbt', ['Gradient-Boosted Trees', 'tree_ensemble']],
   ['decision-tree', ['Decision Tree', 'tree']],
   ['logistic-regression', ['Logistic Regression', 'linear']],
   ['linear-regression', ['Linear Regression', 'linear']],
@@ -37,8 +40,17 @@ const algorithms = new Map<string, [string, ViewerKind]>([
   ['gaussian-mixture', ['Gaussian Mixture', 'clustering']],
   ['isolation-forest', ['Isolation Forest', 'anomaly_detection']],
   ['fpgrowth', ['FP-Growth', 'association_rules']],
-  ['lightgbm-classifier', ['Boosted Trees', 'tree_ensemble']],
-  ['xgboost-classifier', ['Boosted Trees', 'tree_ensemble']],
+  ['xgboost-classifier', ['XGBClassifier', 'tree_ensemble']],
+  ['lightgbm-classifier', ['LGBMClassifier', 'tree_ensemble']],
+  ['catboost-classifier', ['CatBoostClassifier', 'tree_ensemble']],
+  ['xgboost-regressor', ['XGBRegressor', 'tree_ensemble']],
+  ['lightgbm-regressor', ['LGBMRegressor', 'tree_ensemble']],
+  ['catboost-regressor', ['CatBoostRegressor', 'tree_ensemble']],
+  ['xgboost-ranker', ['XGBRanker', 'tree_ensemble']],
+  ['lightgbm-ranker', ['LGBMRanker', 'tree_ensemble']],
+  ['catboost-ranker', ['CatBoostRanker', 'tree_ensemble']],
+  ['weighted-blend', ['Weighted Blend', 'tree_ensemble']],
+  ['stacking', ['Stacking', 'tree_ensemble']],
 ]);
 
 function title(slug: string) {
@@ -55,7 +67,7 @@ function describe(path: string) {
   const dataset = parts[parts.length - 1];
   return {
     path, model, kind, framework: frameworks.get(source) ?? (slug ? title(source) : '—'),
-    notebookUrl: REPO + '/blob/main/notebooks/' + path.replace(/\.omle$/, '.ipynb'),
+    notebookUrl: EXAMPLES_REPO + '/blob/main/notebooks/' + path.replace(/\.omle$/, '.ipynb'),
     task: parts.length > 1 ? tasks.get(parts[0]) ?? title(parts[0]) : 'Other',
     dataset: dataset ? datasets.get(dataset) ?? title(dataset) : '—',
   };
@@ -80,8 +92,13 @@ export function parseCatalog(value: unknown) {
 
 export const bundledCatalog = parseCatalog(bundledPaths);
 
-export async function fetchCatalog(signal: AbortSignal) {
-  const res = await fetch(EXAMPLES_ROOT + 'index.json', { signal, referrerPolicy: 'no-referrer' });
+export async function fetchCatalog(signal: AbortSignal, refresh = false) {
+  // GitHub's raw CDN can cache main for five minutes. Give an explicit refresh
+  // a fresh cache key as well as bypassing the browser's HTTP cache.
+  const url = EXAMPLES_ROOT + 'index.json' + (refresh ? `?refresh=${Date.now()}` : '');
+  const res = await fetch(url, {
+    signal, referrerPolicy: 'no-referrer', cache: refresh ? 'no-store' : 'no-cache',
+  });
   if (!res.ok) throw new Error('Model index unavailable');
   return parseCatalog(await res.json());
 }

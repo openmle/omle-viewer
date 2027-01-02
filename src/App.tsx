@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useReducer, useCallback, useRef, useState, useEffect } from 'react';
-import { fromJSON, fromProtoBinary, validate, validateInputs } from '@openmle/omle';
+import { fromJSON, validate, validateInputs } from '@openmle/omle';
 import type { AppState, Action, LogEntry } from './state.ts';
 import { reducer, initialState } from './state.ts';
 import { CenterPanel } from './components/CenterPanel.tsx';
+import { ModelLinkPage } from './components/ModelLinkPage.tsx';
 import { Inspector } from './components/Inspector.tsx';
 import { BottomPanel } from './components/BottomPanel.tsx';
 import { useRuntimeVerification } from './useRuntimeVerification.ts';
@@ -10,7 +11,7 @@ import { useIsNarrow } from './useIsNarrow.ts';
 import { loadLayout, saveLayout, type Panel } from './layoutPreference.ts';
 import { firstWarning, runForDebug } from './debugTrace.ts';
 import { prettyJson } from './copyJson.ts';
-import { fetchModelBytes, fileNameFromUrl, sniffFormat } from './modelUrl.ts';
+import { fetchModelBytes, fileNameFromUrl, parseModelBytes } from './modelUrl.ts';
 
 // Page query parameter naming a model link to load. Not "url": Vite's dev
 // server reserves ?url (asset-URL imports) and rejects such page requests.
@@ -94,10 +95,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
   // Parse model bytes from any source (file, URL) and load them.
   // Throws on parse failure; the caller decides how to report it.
   const loadBytes = useCallback((buf: ArrayBuffer, name: string) => {
-    const model = sniffFormat(buf) === 'json'
-      ? fromJSON(new TextDecoder().decode(buf))
-      : fromProtoBinary(buf);
-    const validation = validate(model);
+    const { model, validation } = parseModelBytes(buf);
     dispatch({ type: 'LOAD_MODEL', model, fileName: name, validation, fileSize: buf.byteLength });
   }, []);
 
@@ -156,16 +154,26 @@ export default function App({ initialModelJson, widgetMode = false }: {
     else if (hadModel.current) { hadModel.current = false; setModelParam(null); }
   }, [state.model, setModelParam]);
 
-  // Load the model named by ?model= on startup, e.g. viewer.html?model=https://…/model.omle
-  const urlParamLoaded = useRef(false);
+  // Decide before the first render so Welcome and its catalog never mount for a link.
+  const [link, setLink] = useState<{ url: string; error?: string } | null>(() => {
+    if (widgetMode || initialModelJson) return null;
+    const url = new URLSearchParams(window.location.search).get(MODEL_URL_PARAM);
+    return url === null ? null : { url };
+  });
   useEffect(() => {
-    if (widgetMode || initialModelJson || urlParamLoaded.current) return;
-    const param = new URLSearchParams(window.location.search).get(MODEL_URL_PARAM);
-    if (!param) return;
-    urlParamLoaded.current = true;  // StrictMode runs effects twice in dev
-    void loadUrl(param);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!link || link.error) return;
+    // Defer the request past StrictMode's initial setup/cleanup cycle.
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const error = await loadUrl(link.url);
+      if (active) setLink(error ? { url: link.url, error } : null);
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      urlRequest.current?.abort();
+    };
+  }, [link, loadUrl]);
 
   const loadJson = useCallback((text: string): string | null => {
     try {
@@ -226,6 +234,15 @@ export default function App({ initialModelJson, widgetMode = false }: {
     }
   }, [state, addLog]);
 
+  if (link) return <ModelLinkPage url={link.url} error={link.error}
+    onRetry={() => setLink({ url: link.url })}
+    onBack={() => {
+      cancelUrl();
+      setNotice(null);
+      setModelParam(null);
+      setLink(null);
+    }} />;
+
   return (
     <AppContext.Provider value={{ state, verification, dispatch, openFilePicker, loadFile, loadUrl, pendingUrl, cancelUrl, loadJson, runInference }}>
       <input ref={fileInput} type="file" hidden accept=".json,.omle" onChange={e => {
@@ -246,7 +263,7 @@ export default function App({ initialModelJson, widgetMode = false }: {
 
 function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   const { state, dispatch } = useApp();
-  const { panels, inspectorWidth, bottomHeight, bottomTab } = state;
+  const { graphDirection, panels, inspectorWidth, bottomHeight, bottomTab } = state;
   const [dragging, setDragging] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
 
@@ -264,8 +281,8 @@ function Layout({ widgetMode = false }: { widgetMode?: boolean }) {
   }, [state.model]);
 
   useEffect(() => {
-    if (!dragging) saveLayout({ panels, inspectorWidth, bottomHeight, bottomTab });
-  }, [dragging, panels, inspectorWidth, bottomHeight, bottomTab]);
+    if (!dragging) saveLayout({ graphDirection, panels, inspectorWidth, bottomHeight, bottomTab });
+  }, [dragging, graphDirection, panels, inspectorWidth, bottomHeight, bottomTab]);
 
   const startDrag = (panel: Panel) => (e: React.MouseEvent) => {
     e.preventDefault();

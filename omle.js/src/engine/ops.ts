@@ -11,6 +11,9 @@ export interface TensorData {
   dtype: DataType;
   shape: number[];   // e.g. [N, D]; first dim is always batch N
   data: Float64Array | (string | null)[] | boolean[];  // null: a null (missing) string
+  /** Its rows in error (the spec's row errors), each with the node that
+   *  raised it and why; absent when none are. */
+  rowErrors?: Map<number, { node: string; reason: string }>;
 }
 
 export function tensorRows(td: TensorData): number {

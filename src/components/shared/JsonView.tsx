@@ -1,30 +1,43 @@
 import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
+import './IconButton.css';
 
 // ── Public component ──────────────────────────────────────────────────────────
 
-export function JsonView({ value, inline = false, defaultDepth = 2 }: { value: unknown; inline?: boolean; defaultDepth?: number }) {
+export function JsonView({ value, inline = false, defaultDepth = 2, action }: {
+  value: unknown;
+  inline?: boolean;
+  defaultDepth?: number;
+  action?: React.ReactNode;
+}) {
   const [expandDepth, setExpandDepth] = useState(defaultDepth);
   const [treeKey, setTreeKey] = useState(0);
   const isExpanded = expandDepth === Infinity;
 
-  const rootStyle = inline
-    ? { ...s.rootInline, position: 'relative' as const }
-    : { ...s.root, position: 'relative' as const };
+  const toggleLabel = isExpanded ? 'Collapse to default depth' : 'Expand all nodes';
 
   return (
-    <div style={rootStyle}>
-      <button
-        style={s.expandBtn}
-        onClick={() => {
-          const next = isExpanded ? defaultDepth : Infinity;
-          setExpandDepth(next);
-          setTreeKey(k => k + 1);
-        }}
-        title={isExpanded ? 'Collapse to default depth' : 'Expand all nodes'}
-      >
-        {isExpanded ? '⊟' : '⊞'}
-      </button>
+    <div style={inline ? s.rootInline : s.root}>
+      <div style={inline ? s.inlineActions : s.actions}>
+        {action}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={toggleLabel}
+          onClick={() => {
+            const next = isExpanded ? defaultDepth : Infinity;
+            setExpandDepth(next);
+            setTreeKey(k => k + 1);
+          }}
+          title={toggleLabel}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="1.5" width="13" height="13" rx="1.5" />
+            <path d="M5 8h6" />
+            {!isExpanded && <path d="M8 5v6" />}
+          </svg>
+        </button>
+      </div>
       <div key={treeKey}>
         <JsonNode value={value} depth={0} defaultOpenDepth={expandDepth} />
       </div>
@@ -97,6 +110,7 @@ function JsonNode({ value, depth, defaultOpenDepth }: { value: unknown; depth: n
 
 const s: Record<string, React.CSSProperties> = {
   root: {
+    position: 'relative',
     fontFamily: 'monospace',
     fontSize: FONT.small,
     color: 'var(--t-text2)',
@@ -116,18 +130,19 @@ const s: Record<string, React.CSSProperties> = {
     padding: 0,
     lineHeight: 1.7,
   },
-  expandBtn: {
+  actions: {
     position: 'absolute',
-    top: 6,
-    right: 8,
-    background: 'none',
-    border: 'none',
-    color: 'var(--t-text4)',
-    fontSize: 12,
-    padding: 0,
-    cursor: 'pointer',
-    lineHeight: 1,
-    opacity: 0.6,
+    top: 2,
+    right: 4,
+    display: 'flex',
+    alignItems: 'center',
+  },
+  // Share the opening brace's line and let the tree below use the full width.
+  inlineActions: {
+    float: 'right',
+    display: 'flex',
+    alignItems: 'center',
+    height: '1.7em',
   },
   // primitive values
   null: { color: 'var(--t-text4)' },

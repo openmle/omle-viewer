@@ -94,7 +94,7 @@ describe('omle.functions', () => {
     expect([f('cast', ' 2.5', 'INT64'), f('cast', '-3', 'INT64'), f('cast', -2.7, 'INT32')]).toEqual([2, -3, -2]);
     expect(f('cast', 'x', 'FLOAT64')).toBeNaN();
     expect([0.001, 1e-7, 100000, 1.5e21, -2.5, 1, NaN].map(x => f('cast', x, 'STRING')))
-      .toEqual(['0.001', '1e-7', '100000', '1.5e+21', '-2.5', '1', '']);
+      .toEqual(['0.001', '1e-7', '100000', '1.5e+21', '-2.5', '1', null]);   // a null is a null string
     expect(() => f('cast', 1)).toThrow(/target type/);
   });
 
@@ -108,13 +108,18 @@ describe('omle.functions', () => {
   test('strings', () => {
     expect(evalExpr(app('lower', { ref: { value: 's' } }), 0, ns)).toBe('σισυφος');
     expect(f('trim', '\t a b  ')).toBe('\t a b');
-    // substring is 0-based, in code points; a negative start or length is null.
+    // substring is 0-based, in code points; a negative start or length is ''
+    // (as omle-runtime's); a null string is null.
     expect([f('substring', 'a🙂bc', 1, 2), f('substring', 'abc', -1, 2), f('substring', 'abc', 5, 1)])
       .toEqual(['🙂b', '', '']);
     expect(f('length', 'a🙂')).toBe(2);
     expect(f('less_than', 'abc', 'abd')).toBe(1);
     expect(f('replace', 'a.b.a', '.', '')).toBe('aba');
-    expect(f('if', NaN, 't', 'f')).toBe('');
+    expect(f('if', NaN, 't', 'f')).toBeNull();                  // a null condition, a string result
+    expect(f('substring', null as unknown as string, 0, 1)).toBeNull();
+    expect(f('concat', 'a', null as unknown as string)).toBeNull();
+    expect(f('lower', null as unknown as string)).toBeNull();
+    expect(f('equal', null as unknown as string, 'a')).toBeNaN();
   });
 
   test('an unknown function is an error', () => expect(() => f('no_such', 1)).toThrow(/no_such/));

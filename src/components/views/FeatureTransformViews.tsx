@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { formatDtype } from '../shared/tensorValue.ts';
 import { conversionRows, lookupRows, polynomialTerms, projectionMatrix, projectionRows } from '../../featureTransforms.ts';
 import { cell, type Cell } from '../../transformations.ts';
 import { fmt, Results, Value, type Trace } from './TransformationControls.tsx';
@@ -13,7 +14,7 @@ function typePair({ node, model, slots, step, output }: Trace, index = 0) {
   const from = source?.type?.dtype ?? recorded ?? '—';
   const to = node.attributes?.find(a => a.name === 'output_dtype')?.s ?? node.outputs?.[0]?.type?.dtype ?? output?.dtype ?? '—';
   const traceFrom = recorded ?? from, traceTo = output?.dtype ?? to;
-  const trace = traceFrom !== from || traceTo !== to ? <span>Trace · {traceFrom} → {traceTo}</span> : null;
+  const trace = traceFrom !== from || traceTo !== to ? <span>Trace · {formatDtype(traceFrom)} → {formatDtype(traceTo)}</span> : null;
   return { from, to, trace };
 }
 
@@ -37,7 +38,7 @@ export function Conversion(trace: Trace) {
   return <>
     <div className="tx-formula">
       {impute ? <><code>Missing → fill value</code><span>{fills ? 'Per-feature fills' : 'Shared fill'}</span></>
-        : <><code>{from} → {to}</code><span>{rule}</span>
+        : <><code>{formatDtype(from)} → {formatDtype(to)}</code><span>{rule}</span>
           {recorded}</>}
     </div>
     <Results items={step && only ? changed : fields} search={f => [f.index, f.name, f.outputName].join(' ')}
@@ -56,7 +57,7 @@ export function Conversion(trace: Trace) {
           {step ? <>
             <td><code>{exact(f.input)}</code></td><td><code>{exact(f.result)}</code></td>
             <td>{!f.known ? '—' : !f.changed ? 'Unchanged' : impute && f.missing ? 'Replaced' : 'Changed'}</td>
-          </> : !impute && <><td>{from}</td><td className="tx-highlight">{to}</td></>}
+          </> : !impute && <><td>{formatDtype(from)}</td><td className="tx-highlight">{formatDtype(to)}</td></>}
         </tr>)}</tbody>
       </table>}
     </Results>
@@ -74,7 +75,7 @@ export function Lookup(trace: Trace) {
   const { from, to, trace: recorded } = typePair(trace, current?.index);
   return <>
     <div className="tx-formula">
-      <code>{from} → {to}</code>{recorded}
+      <code>{formatDtype(from)} → {formatDtype(to)}</code>{recorded}
       <span>Default {fallback === undefined ? '· missing' : <Value value={fallback} />}</span>
       <span>Missing input {missing === undefined ? '· missing' : <Value value={missing} />}</span>
     </div>

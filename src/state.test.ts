@@ -10,6 +10,13 @@ describe('Inspector overview', () => {
   });
   const overview: Selection = { kind: 'overview', id: 'overview' };
 
+  it('keeps the chosen graph direction when closing and opening a model', () => {
+    const vertical = reducer(load(initialState), { type: 'TOGGLE_GRAPH_DIRECTION' });
+    const reopened = load(reducer(vertical, { type: 'CLEAR_MODEL' }));
+    expect(reopened.graphDirection).toBe('TB');
+    expect(reducer(reopened, { type: 'TOGGLE_GRAPH_DIRECTION' }).graphDirection).toBe('LR');
+  });
+
   it('returns from a tree to the graph on Inspector Back without discarding toolbar history', () => {
     const selected = reducer(load(initialState), { type: 'SET_SELECTION', selection: node('forest') });
     const ensemble = reducer(selected, { type: 'NAV_PUSH', entry: {
@@ -49,6 +56,38 @@ describe('Inspector overview', () => {
     expect(reducer(editing, { type: 'SET_JSON_EDITOR', visible: false })).toEqual(loaded);
     expect(load(editing).showJsonEditor).toBe(false);
     expect(reducer(editing, { type: 'CLEAR_MODEL' }).showJsonEditor).toBe(false);
+  });
+
+  it('inspects the current composite on entry and after clearing a child selection', () => {
+    const inside = reducer(load(initialState), { type: 'NAV_PUSH', entry: {
+      label: 'prep', view: { kind: 'composite', compositePath: ['prep'] },
+    } });
+    expect(inside.selection).toEqual({ kind: 'composite', id: 'prep', compositePath: [] });
+    const nested = reducer(inside, { type: 'NAV_PUSH', entry: {
+      label: 'encode', view: { kind: 'composite', compositePath: ['prep', 'encode'] },
+    } });
+    const owner = { kind: 'composite', id: 'encode', compositePath: ['prep'] };
+    expect(nested.selection).toEqual(owner);
+    const child = { ...node('encode'), compositePath: ['prep', 'encode'] };
+    const selected = reducer(nested, { type: 'SET_SELECTION', selection: child });
+    const cleared = reducer(selected, { type: 'SET_SELECTION', selection: null });
+    expect(cleared.selection).toEqual(owner);
+    const back = reducer(cleared, { type: 'SELECTION_BACK' });
+    expect(back).toMatchObject({ selection: child, navCursor: 2 });
+    expect(reducer(back, { type: 'SELECTION_FORWARD' })).toMatchObject({ selection: owner, navCursor: 2 });
+    const home = reducer(cleared, { type: 'SET_SELECTION', selection: overview });
+    expect(home.selection).toEqual(overview);
+    expect(reducer(home, { type: 'SET_SELECTION', selection: null }).selection).toEqual(owner);
+  });
+
+  it('keeps a selected composite on entry without duplicating its Inspector history', () => {
+    const selected = reducer(load(initialState), { type: 'SET_SELECTION', selection: node('prep') });
+    const inside = reducer(selected, { type: 'NAV_PUSH', entry: {
+      label: 'prep', view: { kind: 'composite', compositePath: ['prep'] },
+    } });
+    expect(inside.selectionHistory).toBe(selected.selectionHistory);
+    expect(inside.selection).toEqual(node('prep'));
+    expect(reducer(selected, { type: 'SET_SELECTION', selection: null }).selection).toBeNull();
   });
 
   it('keeps the current graph when returning Home from a nested node', () => {

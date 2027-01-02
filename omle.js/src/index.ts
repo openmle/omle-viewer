@@ -9,12 +9,15 @@
 
 export * from './ir.js';
 export * from './io.js';
+export * from './expression_text.js';
 export { fromProtoBinary } from './proto.js';
 export { FORMAT_VERSION } from './proto_descriptor.js';
 export * from './resolve.js';
 export * from './validate.js';
 
 export { Engine } from './engine/executor.js';
+export { RowError } from './engine/row_errors.js';
+export type { RowErrorReport } from './engine/row_errors.js';
 export { validateInputs } from './engine/validate_inputs.js';
 export type { InputIssue, InputValidationResult } from './engine/validate_inputs.js';
 export type { InferenceInput, InferenceOutput, SerializedTensor, StepSnapshot, SteppedResult, VerifyResult, CaseVerifyResult, OutputVerifyResult } from './engine/executor.js';

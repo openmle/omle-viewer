@@ -1,4 +1,4 @@
-import { expandFeatures, type Expression, type InputSpec, type Node, type OMLEModel, type TensorType } from '@openmle/omle';
+import { expandFeatures, exprTree, type Expression, type InputSpec, type Node, type OMLEModel, type TensorType } from '@openmle/omle';
 import { isTransformation, viewerKind } from '../../modelViewer.ts';
 import { encoderGroups, mapSlots } from '../../transformations.ts';
 import { polynomialTerms, projectionMatrix } from '../../featureTransforms.ts';
@@ -68,7 +68,8 @@ function dependencies(model: OMLEModel, node: Node, inputs: Port[]) {
   }
   if (kind === 'Normalizer') return flat.map(() => flat);
   if (kind === 'Derive') {
-    const expr = node.attributes?.find(a => a.name === 'expr')?.expr;
+    const attr = node.attributes?.find(a => a.name === 'expr');
+    const expr = attr && exprTree(attr);
     if (!expr) return;
     function refs(e: Expression): Slot[] {
       if (!e.ref) return (e.apply?.arguments ?? []).flatMap(refs);

@@ -5,6 +5,13 @@
 import { tensorToData } from '@openmle/omle';
 import type { OMLEModel, TensorValue, Tensor } from '@openmle/omle';
 
+// Compact labels for the Viewer only. Model and runtime data keep their OMLE dtypes.
+export function formatDtype(dtype?: string): string {
+  if (!dtype || dtype === 'DATA_TYPE_UNSPECIFIED') return '';
+  if (dtype === 'STRING') return 'STR';
+  return dtype.replace(/^FLOAT(?=\d+$)/, 'F').replace(/^(U?)INT(?=\d+$)/, '$1I');
+}
+
 export function formatTensorShape(shape?: number[]): string {
   if (!shape) return '—';
   if (!shape.length) return 'scalar';

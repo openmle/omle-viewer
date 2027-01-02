@@ -1,4 +1,4 @@
-import { Engine, expandFeatures, tensorToData } from '@openmle/omle';
+import { Engine, expandFeatures, formatExpression, tensorToData } from '@openmle/omle';
 import type { CompositeNode, Expression, NameRef, Node, OMLEModel, SerializedTensor, StepSnapshot } from '@openmle/omle';
 import { resolveInputGroups } from './components/featureContext.ts';
 import { tvTensor } from './components/shared/tensorValue.ts';
@@ -233,7 +233,7 @@ export function expressionValue(expr: Expression, step: StepSnapshot, row: numbe
       inputs: inputs.map(([name]) => ({ name })),
       nodes: [{ name: 'expression', domain: 'omle.core', op: 'Derive',
         inputs: inputs.map(([value]) => ({ name: { value } })),
-        attributes: [{ name: 'expr', expr }], outputs: [{ name: 'result' }] }],
+        attributes: [{ name: 'expr', expr: formatExpression(expr) }], outputs: [{ name: 'result' }] }],
       outputs: [{ name: 'result' }],
     });
     return engine.run(data).result?.data[0];

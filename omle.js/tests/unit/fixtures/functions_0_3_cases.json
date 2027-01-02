@@ -1,0 +1,420 @@
+{
+ "description": "omle.functions 0.3's math and string functions: each case is a Derive of expr over its inputs (numbers FLOAT64, strings STRING; null as null, \"NaN\" a numeric null) and its output row by row; a string function's null result is null (omle.js: the empty string). The expected values are Python's own (math, re, UTF-8).",
+ "cases": [
+  {
+   "expr": "atan2(x, y)",
+   "inputs": {
+    "x": [
+     0.5,
+     -8.0,
+     1.0,
+     2.0,
+     -1.0,
+     0.0
+    ],
+    "y": [
+     1.0,
+     -0.0,
+     0.0,
+     -3.0,
+     -1.0,
+     -0.0
+    ]
+   },
+   "want": [
+    0.4636476090008061,
+    -1.5707963267948966,
+    1.5707963267948966,
+    2.5535900500422257,
+    -2.356194490192345,
+    3.141592653589793
+   ]
+  },
+  {
+   "expr": "asinh(x)",
+   "inputs": {
+    "x": [
+     0.5,
+     -8.0,
+     1.0,
+     2.0,
+     -1.0,
+     0.0
+    ]
+   },
+   "want": [
+    0.48121182505960347,
+    -2.7764722807237177,
+    0.881373587019543,
+    1.4436354751788103,
+    -0.881373587019543,
+    0.0
+   ]
+  },
+  {
+   "expr": "acosh(x)",
+   "inputs": {
+    "x": [
+     0.5,
+     -8.0,
+     1.0,
+     2.0,
+     -1.0,
+     0.0
+    ]
+   },
+   "want": [
+    "NaN",
+    "NaN",
+    0.0,
+    1.3169578969248166,
+    "NaN",
+    "NaN"
+   ]
+  },
+  {
+   "expr": "atanh(x)",
+   "inputs": {
+    "x": [
+     0.5,
+     -8.0,
+     1.0,
+     2.0,
+     -1.0,
+     0.0
+    ]
+   },
+   "want": [
+    0.5493061443340549,
+    "NaN",
+    "Infinity",
+    "NaN",
+    "-Infinity",
+    0.0
+   ]
+  },
+  {
+   "expr": "cbrt(x)",
+   "inputs": {
+    "x": [
+     0.5,
+     -8.0,
+     1.0,
+     2.0,
+     -1.0,
+     0.0
+    ]
+   },
+   "want": [
+    0.7937005259840998,
+    -2.0,
+    1.0,
+    1.2599210498948732,
+    -1.0,
+    0.0
+   ]
+  },
+  {
+   "expr": "reverse(s)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    "dlröw olléh",
+    "",
+    "aaa",
+    "333c22b1a",
+    null,
+    "x😀"
+   ]
+  },
+  {
+   "expr": "ascii(s)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    104,
+    0,
+    97,
+    97,
+    "NaN",
+    128512
+   ]
+  },
+  {
+   "expr": "octet_length(s)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    13,
+    0,
+    3,
+    9,
+    "NaN",
+    5
+   ]
+  },
+  {
+   "expr": "levenshtein(s, t)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ],
+    "t": [
+     "hallo",
+     "abc",
+     "aa",
+     "ab",
+     "x",
+     "x😀"
+    ]
+   },
+   "want": [
+    7,
+    3,
+    1,
+    7,
+    "NaN",
+    2
+   ]
+  },
+  {
+   "expr": "regex_count(s, '[0-9]+')",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    0,
+    0,
+    0,
+    3,
+    "NaN",
+    0
+   ]
+  },
+  {
+   "expr": "regex_count(s, 'a*')",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    12,
+    1,
+    2,
+    10,
+    "NaN",
+    3
+   ]
+  },
+  {
+   "expr": "regex_find(s, '[0-9]')",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    -1,
+    -1,
+    -1,
+    1,
+    "NaN",
+    -1
+   ]
+  },
+  {
+   "expr": "regex_find(s, 'x')",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    -1,
+    -1,
+    -1,
+    -1,
+    "NaN",
+    1
+   ]
+  },
+  {
+   "expr": "substring_index(s, 'a', 2)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    "héllo wörld",
+    "",
+    "a",
+    "a1b22c333",
+    null,
+    "😀x"
+   ]
+  },
+  {
+   "expr": "substring_index(t, 'a', -1)",
+   "inputs": {
+    "t": [
+     "hallo",
+     "abc",
+     "aa",
+     "ab",
+     "x",
+     "x😀"
+    ]
+   },
+   "want": [
+    "llo",
+    "bc",
+    "",
+    "b",
+    "x",
+    "x😀"
+   ]
+  },
+  {
+   "expr": "substring_index(s, 'aa', 2)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    "héllo wörld",
+    "",
+    "a",
+    "a1b22c333",
+    null,
+    "😀x"
+   ]
+  },
+  {
+   "expr": "substring_index(s, 'aa', -2)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    "héllo wörld",
+    "",
+    "a",
+    "a1b22c333",
+    null,
+    "😀x"
+   ]
+  },
+  {
+   "expr": "substring_index(s, 'o', 0)",
+   "inputs": {
+    "s": [
+     "héllo wörld",
+     "",
+     "aaa",
+     "a1b22c333",
+     null,
+     "😀x"
+    ]
+   },
+   "want": [
+    "",
+    "",
+    "",
+    "",
+    null,
+    ""
+   ]
+  },
+  {
+   "expr": "chr(x)",
+   "inputs": {
+    "x": [
+     65.0,
+     233.0,
+     128512.0,
+     1114112.0,
+     55296.0,
+     97.0
+    ]
+   },
+   "want": [
+    "A",
+    "é",
+    "😀",
+    null,
+    null,
+    "a"
+   ]
+  }
+ ]
+}

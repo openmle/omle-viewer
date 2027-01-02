@@ -1,3 +1,4 @@
+import { exprTree } from '@openmle/omle';
 import type { Node, OMLEModel, SerializedTensor, StepSnapshot } from '@openmle/omle';
 import { capturedBaskets, matchRules, readRules } from './associationRules.ts';
 import { formatExpr } from './components/shared/formatExpr.ts';
@@ -49,7 +50,8 @@ function transformation(model: OMLEModel, node: Node, step: StepSnapshot, row: n
       };
     }
     case 'Derive': {
-      const expr = attr('expr')?.expr;
+      const a = attr('expr');
+      const expr = a && exprTree(a);
       const first = node.inputs?.[0]?.name?.value;
       return i => {
         if (!expr) return;

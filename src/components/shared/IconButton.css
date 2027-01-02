@@ -1,0 +1,30 @@
+button.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 5px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--t-text3);
+  cursor: pointer;
+}
+
+button.icon-button:disabled { opacity: 0.45; cursor: default; }
+button.icon-button:enabled:is(:hover, :focus-visible) {
+  background: var(--t-hover);
+  color: var(--t-accent);
+}
+button.icon-button > svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

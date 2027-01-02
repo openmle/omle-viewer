@@ -3,6 +3,7 @@ export type BottomTab = 'logs' | 'inference' | 'debug';
 export type Panel = 'bottom' | 'inspector';
 
 export interface LayoutPreference {
+  graphDirection: 'LR' | 'TB';
   panels: Record<Panel, boolean>;
   inspectorWidth: number;
   bottomHeight: number;
@@ -11,6 +12,7 @@ export interface LayoutPreference {
 
 const key = 'omle-viewer.layout';
 export const defaultLayout: LayoutPreference = {
+  graphDirection: 'LR',
   panels: { bottom: true, inspector: true },
   inspectorWidth: 320, bottomHeight: 180, bottomTab: 'logs',
 };
@@ -30,6 +32,7 @@ export function loadLayout(): LayoutPreference {
   try {
     const saved = JSON.parse(window.localStorage.getItem(key) ?? '{}');
     return {
+      graphDirection: saved.graphDirection === 'TB' ? 'TB' : 'LR',
       // Layouts saved before the visibility controls have all panels open.
       panels: {
         bottom: saved.panels?.bottom !== false,
@@ -44,9 +47,9 @@ export function loadLayout(): LayoutPreference {
   }
 }
 
-export function saveLayout({ panels, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
+export function saveLayout({ graphDirection, panels, inspectorWidth, bottomHeight, bottomTab }: LayoutPreference) {
   try {
-    window.localStorage.setItem(key, JSON.stringify({ panels, inspectorWidth, bottomHeight, bottomTab }));
+    window.localStorage.setItem(key, JSON.stringify({ graphDirection, panels, inspectorWidth, bottomHeight, bottomTab }));
   } catch {
     // Embedded viewers can still resize and change tabs without storage access.
   }

@@ -95,8 +95,8 @@
   background: var(--t-chip);
   color: var(--t-text3);
 }
-.examples-heading a { margin-left: auto; color: var(--t-text3); font-size: 12px; text-decoration: none; }
-.examples-heading a:hover { text-decoration: underline; }
+.examples-heading h2 a { font-size: inherit; color: var(--t-accent); text-decoration: none; }
+.examples-heading h2 a:is(:hover, :focus-visible) { text-decoration: underline; }
 .examples-heading svg { width: 14px; height: 14px; }
 .examples-refresh { position: relative; display: flex; }
 .examples-refresh button { padding: 4px; color: var(--t-accent); font-size: 12px; gap: 4px; }
@@ -214,7 +214,6 @@
 }
 @container welcome (max-width: 710px) {
   .examples-heading { margin: 21px 0 12px; }
-  .examples-heading a { margin-left: 0; }
   .examples-columns { display: none; }
   .examples .examples-row { grid-template-columns: minmax(0, 1fr) 84px; gap: 4px; padding-inline: 5px; }
   .examples-model { grid-area: 1 / 1; }

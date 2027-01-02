@@ -2,6 +2,7 @@
 
 import type { SerializedTensor } from '@openmle/omle';
 import { captureLabel, traceStats } from '../../debugTrace.ts';
+import { formatDtype } from '../shared/tensorValue.ts';
 import { formatNumber } from '../shared/formatNumber.ts';
 import { FONT } from '../typography.ts';
 import React, { useState } from 'react';
@@ -142,9 +143,9 @@ function EdgeTooltip({ x, y, edge, tensor }: { x: number; y: number; edge: GEdge
   ];
   if (edge.fields) lines.push({ label: 'fields', value: edge.fields.join(', ') });
   if (tensor) {
-    lines.push({ label: 'dtype', value: tensor.dtype }, { label: 'shape', value: '[' + tensor.shape.join(', ') + ']' });
+    lines.push({ label: 'dtype', value: formatDtype(tensor.dtype) || '—' }, { label: 'shape', value: '[' + tensor.shape.join(', ') + ']' });
   } else if (edge.type) {
-    if (edge.type.dtype) lines.push({ label: 'dtype', value: edge.type.dtype });
+    if (edge.type.dtype) lines.push({ label: 'dtype', value: formatDtype(edge.type.dtype) || '—' });
     if (edge.type.shape && edge.type.shape.length > 0) {
       lines.push({ label: 'shape', value: `[${edge.type.shape.map(d => d <= 0 ? 'N' : d).join(', ')}]` });
     }

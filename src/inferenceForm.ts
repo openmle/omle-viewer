@@ -1,4 +1,4 @@
-import { scalarValue, tensorToData, validateInputs } from '@openmle/omle';
+import { exprTree, scalarValue, tensorToData, validateInputs } from '@openmle/omle';
 import type { Feature, InputSpec, Node, OMLEModel, Tensor } from '@openmle/omle';
 import { expandFeatures } from './modelFeatures.ts';
 
@@ -43,7 +43,8 @@ function inputMetadata(nodes: Node[], entries: OMLEModel['tensor_entries']) {
       for (const { name } of node.inputs ?? []) if (name) imputed.add(name.field || name.value);
     }
     if (node.op === 'Derive') {
-      const apply = node.attributes?.find(a => a.name === 'expr')?.expr?.apply;
+      const attr = node.attributes?.find(a => a.name === 'expr');
+      const apply = attr && exprTree(attr)?.apply;
       const args = apply?.arguments ?? [];
       const name = args[0]?.ref?.field || args[0]?.ref?.value;
       // Statsmodels contrasts use exhaustive key/value pairs without a default.

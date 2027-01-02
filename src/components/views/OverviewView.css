@@ -36,7 +36,7 @@
 }
 .model-overview summary::-webkit-details-marker { display: none; }
 .model-overview details:not(.runtime-details) > summary::before,
-.overview-feature-toggle::before {
+.overview-toggle::before {
   content: '';
   width: 6px;
   height: 6px;
@@ -47,7 +47,7 @@
   transform: rotate(-45deg);
 }
 .model-overview details[open]:not(.runtime-details) > summary::before,
-.overview-feature-toggle[aria-expanded=true]::before { transform: rotate(45deg) translateY(-2px); }
+.overview-toggle[aria-expanded=true]::before { transform: rotate(45deg) translateY(-2px); }
 .model-overview summary:hover { color: var(--t-accent); }
 .model-overview summary > span { margin-left: auto; text-align: right; font-size: 12px; }
 .overview-metadata {
@@ -112,9 +112,9 @@
   color: var(--t-text3);
 }
 .overview-item small { font-family: system-ui, sans-serif; text-align: right; max-width: 45%; flex-shrink: 0; }
-.overview-input { display: flex; align-items: center; }
-.overview-input > .overview-item { flex: 1; min-width: 0; }
-.overview-feature-toggle {
+.overview-expandable { display: flex; align-items: flex-start; }
+.overview-expandable > .overview-item { flex: 1; min-width: 0; }
+.overview-toggle {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -125,8 +125,9 @@
   cursor: pointer;
   font: inherit;
   font-size: 12px;
+  line-height: 1.45;
 }
-.overview-item:hover, .overview-feature-toggle:hover { background: var(--t-hover); }
+.overview-item:hover, .overview-toggle:hover { background: var(--t-hover); }
 .overview-model { position: relative; }
 .overview-model > details > summary { margin-right: 76px; }
 .overview-json {

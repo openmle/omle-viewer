@@ -17,6 +17,7 @@ const icons = {
   Classification: 'M9 2h6v6H9zM12 8v4m-7 4v-4h14v4M2 16h6v6H2zm14 0h6v6h-6z',
   Regression: 'M3 3v18h18M7 15l5-6 3 2 6-8',
   Clustering: 'M5 6h5v5H5zM14 3h6v6h-6zM9 15h6v6H9z',
+  Ranking: 'M4 20v-8h5v8M9 20V4h6v16M15 20v-5h5v5M2 20h20',
   'Anomaly detection': 'M19 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM17 16l5 5M11 6v5m0 3h.01',
   'Association rules': 'M5 3v12a4 4 0 0 0 4 4h11M5 9h15m-3-3 3 3-3 3m0 4 3 3-3 3',
 };
@@ -62,18 +63,24 @@ function Examples() {
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const current = await fetchCatalog(request.signal);
+        const current = await fetchCatalog(request.signal, refresh > 0);
         if (!request.signal.aborted) { setCatalog(current); setListStatus('current'); }
       } catch {
         if (!request.signal.aborted) setListStatus('failed');
       }
-    }, 100);
+    }, refresh ? 0 : 100);
     return () => { clearTimeout(timer); request.abort(); };
   }, [refresh, openingLink]);
 
-  return <section aria-label="Example models">
+  return <section aria-label="Models Catalog">
     <div className="examples-heading">
-      <h2>Example models</h2><span>{catalog.count}</span>
+      <h2>
+        <a href={EXAMPLES_REPO} target="_blank" rel="noopener noreferrer"
+          title="Open openmle/omle-models on GitHub in a new tab">
+          Models Catalog
+        </a>
+      </h2>
+      <span>{catalog.count}</span>
       <div className="examples-refresh">
         <button aria-describedby="examples-refresh-tip" aria-busy={listStatus === 'loading'}
           disabled={openingLink}
@@ -84,20 +91,19 @@ function Examples() {
           onClick={e => {
             e.currentTarget.focus();
             setShowTip(true);
-            if (listStatus === 'loading') return;
+            if (refresh && listStatus === 'loading') return;
             setListStatus('loading');
             setRefresh(n => n + 1);
           }}>
           <Icon name="refresh" />Refresh list
         </button>
         <div id="examples-refresh-tip" role="tooltip" hidden={!showTip} aria-live="polite">
-          {listStatus === 'loading' ? 'Refreshing the example list from GitHub…'
-            : listStatus === 'current' ? 'Refresh the example list from GitHub.'
-            : catalog === bundledCatalog ? 'Showing the bundled list. Opening an example requires GitHub access.'
+          {listStatus === 'loading' ? 'Refreshing the model catalog from GitHub…'
+            : listStatus === 'current' ? `Loaded ${catalog.count} models from GitHub.`
+            : catalog === bundledCatalog ? 'Showing the bundled list. Opening a model requires GitHub access.'
             : 'Could not refresh from GitHub. Showing the last available list.'}
         </div>
       </div>
-      <a href={EXAMPLES_REPO} target="_blank" rel="noopener noreferrer">openmle/omle-models <Icon name="external" /></a>
     </div>
     <div className="examples">
       <nav aria-label="Browse by task">

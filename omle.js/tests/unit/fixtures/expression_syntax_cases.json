@@ -1,0 +1,1852 @@
+{
+ "description": "The expression syntax's test vectors (docs/expression-syntax.md). Each case is a text and either its tree (the Expression as JSON, floats special as in protobuf JSON: \"NaN\", \"Infinity\", \"-Infinity\", \"-0\") with its canonical text, or the error's line and column (the message is informative). Bare function names resolve against omle.functions.",
+ "cases": [
+  {
+   "text": "ln1p(prepare_amount_slots)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.ln1p",
+     "arguments": [
+      {
+       "ref": "prepare_amount_slots"
+      }
+     ]
+    }
+   },
+   "canonical": "ln1p(prepare_amount_slots)"
+  },
+  {
+   "text": "field1 + field2 + (field3 * field4)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.add",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.add",
+        "arguments": [
+         {
+          "ref": "field1"
+         },
+         {
+          "ref": "field2"
+         }
+        ]
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.mul",
+        "arguments": [
+         {
+          "ref": "field3"
+         },
+         {
+          "ref": "field4"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "field1 + field2 + field3 * field4"
+  },
+  {
+   "text": "a - b - c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sub",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.sub",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "ref": "c"
+      }
+     ]
+    }
+   },
+   "canonical": "a - b - c"
+  },
+  {
+   "text": "a - (b - c)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sub",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.sub",
+        "arguments": [
+         {
+          "ref": "b"
+         },
+         {
+          "ref": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a - (b - c)"
+  },
+  {
+   "text": "a / b * c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.mul",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.div",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "ref": "c"
+      }
+     ]
+    }
+   },
+   "canonical": "a / b * c"
+  },
+  {
+   "text": "a / (b * c)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.div",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.mul",
+        "arguments": [
+         {
+          "ref": "b"
+         },
+         {
+          "ref": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a / (b * c)"
+  },
+  {
+   "text": "a % 3",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.mod",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "literal": {
+        "int_value": 3
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a % 3"
+  },
+  {
+   "text": "(a + b) * c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.mul",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.add",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "ref": "c"
+      }
+     ]
+    }
+   },
+   "canonical": "(a + b) * c"
+  },
+  {
+   "text": "a + b * c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.add",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.mul",
+        "arguments": [
+         {
+          "ref": "b"
+         },
+         {
+          "ref": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a + b * c"
+  },
+  {
+   "text": "a - -1",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sub",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "literal": {
+        "int_value": -1
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a - -1"
+  },
+  {
+   "text": "a - -b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sub",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.neg",
+        "arguments": [
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a - -b"
+  },
+  {
+   "text": "-b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.neg",
+     "arguments": [
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "-b"
+  },
+  {
+   "text": "-(1)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.neg",
+     "arguments": [
+      {
+       "literal": {
+        "int_value": 1
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "-(1)"
+  },
+  {
+   "text": "-(-b)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.neg",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.neg",
+        "arguments": [
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "-(-b)"
+  },
+  {
+   "text": "- 2.5",
+   "tree": {
+    "literal": {
+     "double_value": -2.5
+    }
+   },
+   "canonical": "-2.5"
+  },
+  {
+   "text": "-(a + b) * 2.0f",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.mul",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.neg",
+        "arguments": [
+         {
+          "apply": {
+           "function": "omle.functions.add",
+           "arguments": [
+            {
+             "ref": "a"
+            },
+            {
+             "ref": "b"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      {
+       "literal": {
+        "float_value": 2.0
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "-(a + b) * 2.0f"
+  },
+  {
+   "text": "a = b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a = b"
+  },
+  {
+   "text": "a == b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a = b"
+  },
+  {
+   "text": "a != b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.not_equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a != b"
+  },
+  {
+   "text": "a <> b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.not_equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a != b"
+  },
+  {
+   "text": "a < b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.less_than",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a < b"
+  },
+  {
+   "text": "a <= b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.less_or_equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a <= b"
+  },
+  {
+   "text": "a > b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.greater_than",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a > b"
+  },
+  {
+   "text": "a >= b",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.greater_or_equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      }
+     ]
+    }
+   },
+   "canonical": "a >= b"
+  },
+  {
+   "text": "a = (b = c)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.equal",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.equal",
+        "arguments": [
+         {
+          "ref": "b"
+         },
+         {
+          "ref": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a = (b = c)"
+  },
+  {
+   "text": "(a < b) = TRUE",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.equal",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.less_than",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "literal": {
+        "bool_value": true
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "(a < b) = TRUE"
+  },
+  {
+   "text": "NOT x > 0 AND y IN ('a', 'b')",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.and",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.not",
+        "arguments": [
+         {
+          "apply": {
+           "function": "omle.functions.greater_than",
+           "arguments": [
+            {
+             "ref": "x"
+            },
+            {
+             "literal": {
+              "int_value": 0
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.in",
+        "arguments": [
+         {
+          "ref": "y"
+         },
+         {
+          "literal": {
+           "string_value": "a"
+          }
+         },
+         {
+          "literal": {
+           "string_value": "b"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "NOT x > 0 AND y IN ('a', 'b')"
+  },
+  {
+   "text": "x NOT IN (1, 2, 3)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.not_in",
+     "arguments": [
+      {
+       "ref": "x"
+      },
+      {
+       "literal": {
+        "int_value": 1
+       }
+      },
+      {
+       "literal": {
+        "int_value": 2
+       }
+      },
+      {
+       "literal": {
+        "int_value": 3
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "x NOT IN (1, 2, 3)"
+  },
+  {
+   "text": "NOT (a AND b)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.not",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.and",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "NOT (a AND b)"
+  },
+  {
+   "text": "NOT NOT p",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.not",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.not",
+        "arguments": [
+         {
+          "ref": "p"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "NOT NOT p"
+  },
+  {
+   "text": "TRUE OR FALSE AND NOT p",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.or",
+     "arguments": [
+      {
+       "literal": {
+        "bool_value": true
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.and",
+        "arguments": [
+         {
+          "literal": {
+           "bool_value": false
+          }
+         },
+         {
+          "apply": {
+           "function": "omle.functions.not",
+           "arguments": [
+            {
+             "ref": "p"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "TRUE OR FALSE AND NOT p"
+  },
+  {
+   "text": "(a OR b) AND c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.and",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.or",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "ref": "c"
+      }
+     ]
+    }
+   },
+   "canonical": "(a OR b) AND c"
+  },
+  {
+   "text": "a OR b OR c",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.or",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.or",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "ref": "b"
+         }
+        ]
+       }
+      },
+      {
+       "ref": "c"
+      }
+     ]
+    }
+   },
+   "canonical": "a OR b OR c"
+  },
+  {
+   "text": "a AND (b OR c)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.and",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "apply": {
+        "function": "omle.functions.or",
+        "arguments": [
+         {
+          "ref": "b"
+         },
+         {
+          "ref": "c"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a AND (b OR c)"
+  },
+  {
+   "text": "if(amount > 1000.0 AND country IN ('DE', 'FR'), log(amount), 0.0)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.if",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.and",
+        "arguments": [
+         {
+          "apply": {
+           "function": "omle.functions.greater_than",
+           "arguments": [
+            {
+             "ref": "amount"
+            },
+            {
+             "literal": {
+              "double_value": 1000.0
+             }
+            }
+           ]
+          }
+         },
+         {
+          "apply": {
+           "function": "omle.functions.in",
+           "arguments": [
+            {
+             "ref": "country"
+            },
+            {
+             "literal": {
+              "string_value": "DE"
+             }
+            },
+            {
+             "literal": {
+              "string_value": "FR"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.log",
+        "arguments": [
+         {
+          "ref": "amount"
+         }
+        ]
+       }
+      },
+      {
+       "literal": {
+        "double_value": 0.0
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "if(amount > 1000.0 AND country IN ('DE', 'FR'), log(amount), 0.0)"
+  },
+  {
+   "text": "case_when(score >= 0.9, 'A', score >= 0.7, 'B', 'C')",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.case_when",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.greater_or_equal",
+        "arguments": [
+         {
+          "ref": "score"
+         },
+         {
+          "literal": {
+           "double_value": 0.9
+          }
+         }
+        ]
+       }
+      },
+      {
+       "literal": {
+        "string_value": "A"
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.greater_or_equal",
+        "arguments": [
+         {
+          "ref": "score"
+         },
+         {
+          "literal": {
+           "double_value": 0.7
+          }
+         }
+        ]
+       }
+      },
+      {
+       "literal": {
+        "string_value": "B"
+       }
+      },
+      {
+       "literal": {
+        "string_value": "C"
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "case_when(score >= 0.9, 'A', score >= 0.7, 'B', 'C')"
+  },
+  {
+   "text": "between(x, 0, 10) OR nullif(y, 0) > greatest(a, b, c) - least(a, b)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.or",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.between",
+        "arguments": [
+         {
+          "ref": "x"
+         },
+         {
+          "literal": {
+           "int_value": 0
+          }
+         },
+         {
+          "literal": {
+           "int_value": 10
+          }
+         }
+        ]
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.greater_than",
+        "arguments": [
+         {
+          "apply": {
+           "function": "omle.functions.nullif",
+           "arguments": [
+            {
+             "ref": "y"
+            },
+            {
+             "literal": {
+              "int_value": 0
+             }
+            }
+           ]
+          }
+         },
+         {
+          "apply": {
+           "function": "omle.functions.sub",
+           "arguments": [
+            {
+             "apply": {
+              "function": "omle.functions.greatest",
+              "arguments": [
+               {
+                "ref": "a"
+               },
+               {
+                "ref": "b"
+               },
+               {
+                "ref": "c"
+               }
+              ]
+             }
+            },
+            {
+             "apply": {
+              "function": "omle.functions.least",
+              "arguments": [
+               {
+                "ref": "a"
+               },
+               {
+                "ref": "b"
+               }
+              ]
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "between(x, 0, 10) OR nullif(y, 0) > greatest(a, b, c) - least(a, b)"
+  },
+  {
+   "text": "omle.functions.sqrt(x)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sqrt",
+     "arguments": [
+      {
+       "ref": "x"
+      }
+     ]
+    }
+   },
+   "canonical": "sqrt(x)"
+  },
+  {
+   "text": "sqrt(x)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sqrt",
+     "arguments": [
+      {
+       "ref": "x"
+      }
+     ]
+    }
+   },
+   "canonical": "sqrt(x)"
+  },
+  {
+   "text": "pow(x, 2)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.pow",
+     "arguments": [
+      {
+       "ref": "x"
+      },
+      {
+       "literal": {
+        "int_value": 2
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "pow(x, 2)"
+  },
+  {
+   "text": "coalesce(a, b, 0.0)",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.coalesce",
+     "arguments": [
+      {
+       "ref": "a"
+      },
+      {
+       "ref": "b"
+      },
+      {
+       "literal": {
+        "double_value": 0.0
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "coalesce(a, b, 0.0)"
+  },
+  {
+   "text": "`total amount` / count",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.div",
+     "arguments": [
+      {
+       "ref": "total amount"
+      },
+      {
+       "ref": "count"
+      }
+     ]
+    }
+   },
+   "canonical": "`total amount` / count"
+  },
+  {
+   "text": "`odd``name` + 1",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.add",
+     "arguments": [
+      {
+       "ref": "odd`name"
+      },
+      {
+       "literal": {
+        "int_value": 1
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "`odd``name` + 1"
+  },
+  {
+   "text": "`AND` + `in`",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.add",
+     "arguments": [
+      {
+       "ref": "AND"
+      },
+      {
+       "ref": "in"
+      }
+     ]
+    }
+   },
+   "canonical": "`AND` + `in`"
+  },
+  {
+   "text": "features.age >= 18",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.greater_or_equal",
+     "arguments": [
+      {
+       "ref": {
+        "value": "features",
+        "field": "age"
+       }
+      },
+      {
+       "literal": {
+        "int_value": 18
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "features.age >= 18"
+  },
+  {
+   "text": "`a.b`.c",
+   "tree": {
+    "ref": {
+     "value": "a.b",
+     "field": "c"
+    }
+   },
+   "canonical": "`a.b`.c"
+  },
+  {
+   "text": "f.`x y`",
+   "tree": {
+    "ref": {
+     "value": "f",
+     "field": "x y"
+    }
+   },
+   "canonical": "f.`x y`"
+  },
+  {
+   "text": "42",
+   "tree": {
+    "literal": {
+     "int_value": 42
+    }
+   },
+   "canonical": "42"
+  },
+  {
+   "text": "-7",
+   "tree": {
+    "literal": {
+     "int_value": -7
+    }
+   },
+   "canonical": "-7"
+  },
+  {
+   "text": "0",
+   "tree": {
+    "literal": {
+     "int_value": 0
+    }
+   },
+   "canonical": "0"
+  },
+  {
+   "text": "-9223372036854775808",
+   "tree": {
+    "literal": {
+     "int_value": -9223372036854775808
+    }
+   },
+   "canonical": "-9223372036854775808"
+  },
+  {
+   "text": "9223372036854775807",
+   "tree": {
+    "literal": {
+     "int_value": 9223372036854775807
+    }
+   },
+   "canonical": "9223372036854775807"
+  },
+  {
+   "text": "1.0",
+   "tree": {
+    "literal": {
+     "double_value": 1.0
+    }
+   },
+   "canonical": "1.0"
+  },
+  {
+   "text": ".5",
+   "tree": {
+    "literal": {
+     "double_value": 0.5
+    }
+   },
+   "canonical": "0.5"
+  },
+  {
+   "text": "2.",
+   "tree": {
+    "literal": {
+     "double_value": 2.0
+    }
+   },
+   "canonical": "2.0"
+  },
+  {
+   "text": "1e-3",
+   "tree": {
+    "literal": {
+     "double_value": 0.001
+    }
+   },
+   "canonical": "0.001"
+  },
+  {
+   "text": "3E8",
+   "tree": {
+    "literal": {
+     "double_value": 300000000.0
+    }
+   },
+   "canonical": "300000000.0"
+  },
+  {
+   "text": "1e+300",
+   "tree": {
+    "literal": {
+     "double_value": 1e+300
+    }
+   },
+   "canonical": "1e+300"
+  },
+  {
+   "text": "5e-324",
+   "tree": {
+    "literal": {
+     "double_value": 5e-324
+    }
+   },
+   "canonical": "5e-324"
+  },
+  {
+   "text": "-0.0",
+   "tree": {
+    "literal": {
+     "double_value": "-0"
+    }
+   },
+   "canonical": "-0.0"
+  },
+  {
+   "text": "0.1",
+   "tree": {
+    "literal": {
+     "double_value": 0.1
+    }
+   },
+   "canonical": "0.1"
+  },
+  {
+   "text": "1e16",
+   "tree": {
+    "literal": {
+     "double_value": 1e+16
+    }
+   },
+   "canonical": "1e+16"
+  },
+  {
+   "text": "1e22",
+   "tree": {
+    "literal": {
+     "double_value": 1e+22
+    }
+   },
+   "canonical": "1e+22"
+  },
+  {
+   "text": "1.0f",
+   "tree": {
+    "literal": {
+     "float_value": 1.0
+    }
+   },
+   "canonical": "1.0f"
+  },
+  {
+   "text": "2f",
+   "tree": {
+    "literal": {
+     "float_value": 2.0
+    }
+   },
+   "canonical": "2.0f"
+  },
+  {
+   "text": "0.1f",
+   "tree": {
+    "literal": {
+     "float_value": 0.10000000149011612
+    }
+   },
+   "canonical": "0.1f"
+  },
+  {
+   "text": "1e-3F",
+   "tree": {
+    "literal": {
+     "float_value": 0.0010000000474974513
+    }
+   },
+   "canonical": "0.001f"
+  },
+  {
+   "text": "3.4028235e+38f",
+   "tree": {
+    "literal": {
+     "float_value": 3.4028234663852886e+38
+    }
+   },
+   "canonical": "3.4028235e+38f"
+  },
+  {
+   "text": "1e39f",
+   "tree": {
+    "literal": {
+     "float_value": "Infinity"
+    }
+   },
+   "canonical": "INFINITYf"
+  },
+  {
+   "text": "1.4e-45f",
+   "tree": {
+    "literal": {
+     "float_value": 1.401298464324817e-45
+    }
+   },
+   "canonical": "1e-45f"
+  },
+  {
+   "text": "NAN",
+   "tree": {
+    "literal": {
+     "double_value": "NaN"
+    }
+   },
+   "canonical": "NAN"
+  },
+  {
+   "text": "nan",
+   "tree": {
+    "literal": {
+     "double_value": "NaN"
+    }
+   },
+   "canonical": "NAN"
+  },
+  {
+   "text": "INFINITY",
+   "tree": {
+    "literal": {
+     "double_value": "Infinity"
+    }
+   },
+   "canonical": "INFINITY"
+  },
+  {
+   "text": "-INFINITY",
+   "tree": {
+    "literal": {
+     "double_value": "-Infinity"
+    }
+   },
+   "canonical": "-INFINITY"
+  },
+  {
+   "text": "NANf",
+   "tree": {
+    "literal": {
+     "float_value": "NaN"
+    }
+   },
+   "canonical": "NANf"
+  },
+  {
+   "text": "INFINITYf",
+   "tree": {
+    "literal": {
+     "float_value": "Infinity"
+    }
+   },
+   "canonical": "INFINITYf"
+  },
+  {
+   "text": "-INFINITYf",
+   "tree": {
+    "literal": {
+     "float_value": "-Infinity"
+    }
+   },
+   "canonical": "-INFINITYf"
+  },
+  {
+   "text": "'it''s'",
+   "tree": {
+    "literal": {
+     "string_value": "it's"
+    }
+   },
+   "canonical": "'it''s'"
+  },
+  {
+   "text": "''",
+   "tree": {
+    "literal": {
+     "string_value": ""
+    }
+   },
+   "canonical": "''"
+  },
+  {
+   "text": "'a\\b'",
+   "tree": {
+    "literal": {
+     "string_value": "a\\b"
+    }
+   },
+   "canonical": "'a\\b'"
+  },
+  {
+   "text": "'line\nbreak'",
+   "tree": {
+    "literal": {
+     "string_value": "line\nbreak"
+    }
+   },
+   "canonical": "'line\nbreak'"
+  },
+  {
+   "text": "'日本'",
+   "tree": {
+    "literal": {
+     "string_value": "日本"
+    }
+   },
+   "canonical": "'日本'"
+  },
+  {
+   "text": "TRUE",
+   "tree": {
+    "literal": {
+     "bool_value": true
+    }
+   },
+   "canonical": "TRUE"
+  },
+  {
+   "text": "false",
+   "tree": {
+    "literal": {
+     "bool_value": false
+    }
+   },
+   "canonical": "FALSE"
+  },
+  {
+   "text": "cast(x, 'FLOAT64')",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.cast",
+     "arguments": [
+      {
+       "ref": "x"
+      },
+      {
+       "literal": {
+        "string_value": "FLOAT64"
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "cast(x, 'FLOAT64')"
+  },
+  {
+   "text": "regex_replace(s, '[0-9]+', '#')",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.regex_replace",
+     "arguments": [
+      {
+       "ref": "s"
+      },
+      {
+       "literal": {
+        "string_value": "[0-9]+"
+       }
+      },
+      {
+       "literal": {
+        "string_value": "#"
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "regex_replace(s, '[0-9]+', '#')"
+  },
+  {
+   "text": "  ln1p( x )\n",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.ln1p",
+     "arguments": [
+      {
+       "ref": "x"
+      }
+     ]
+    }
+   },
+   "canonical": "ln1p(x)"
+  },
+  {
+   "text": "a+b*c-d/e",
+   "tree": {
+    "apply": {
+     "function": "omle.functions.sub",
+     "arguments": [
+      {
+       "apply": {
+        "function": "omle.functions.add",
+        "arguments": [
+         {
+          "ref": "a"
+         },
+         {
+          "apply": {
+           "function": "omle.functions.mul",
+           "arguments": [
+            {
+             "ref": "b"
+            },
+            {
+             "ref": "c"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      {
+       "apply": {
+        "function": "omle.functions.div",
+        "arguments": [
+         {
+          "ref": "d"
+         },
+         {
+          "ref": "e"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "canonical": "a + b * c - d / e"
+  },
+  {
+   "text": "a < b < c",
+   "error": {
+    "line": 1,
+    "column": 7,
+    "message": "comparisons do not chain: parenthesize one of them"
+   }
+  },
+  {
+   "text": "a = b IN (1)",
+   "error": {
+    "line": 1,
+    "column": 7,
+    "message": "comparisons do not chain: parenthesize one of them"
+   }
+  },
+  {
+   "text": "foo(x)",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "unknown function 'foo'"
+   }
+  },
+  {
+   "text": "\"x\"",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "double quotes are not name quotes: quote a name with `backticks`, a string with 'single quotes'"
+   }
+  },
+  {
+   "text": "a +",
+   "error": {
+    "line": 1,
+    "column": 4,
+    "message": "expected an operand, found the end of the text"
+   }
+  },
+  {
+   "text": "(a",
+   "error": {
+    "line": 1,
+    "column": 3,
+    "message": "expected ')' to close '(' at 1:1, found the end of the text"
+   }
+  },
+  {
+   "text": "a.b.c",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "'a.b.c' is not a name: a reference is a value or value.field; quote a name that holds a dot"
+   }
+  },
+  {
+   "text": "9223372036854775808",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "the integer 9223372036854775808 is outside int64"
+   }
+  },
+  {
+   "text": "+a",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "there is no unary '+'"
+   }
+  },
+  {
+   "text": "",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "empty expression"
+   }
+  },
+  {
+   "text": "   ",
+   "error": {
+    "line": 1,
+    "column": 4,
+    "message": "empty expression"
+   }
+  },
+  {
+   "text": "f(a,",
+   "error": {
+    "line": 1,
+    "column": 5,
+    "message": "expected an operand, found the end of the text"
+   }
+  },
+  {
+   "text": "sqrt(x,",
+   "error": {
+    "line": 1,
+    "column": 8,
+    "message": "expected an operand, found the end of the text"
+   }
+  },
+  {
+   "text": "x IN ()",
+   "error": {
+    "line": 1,
+    "column": 7,
+    "message": "expected an operand, found ')'"
+   }
+  },
+  {
+   "text": "x IN 1",
+   "error": {
+    "line": 1,
+    "column": 6,
+    "message": "expected '(', found '1'"
+   }
+  },
+  {
+   "text": "2abc",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "unexpected 'a' after the number '2'"
+   }
+  },
+  {
+   "text": "'open",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "unterminated string"
+   }
+  },
+  {
+   "text": "`open",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "unterminated quoted name"
+   }
+  },
+  {
+   "text": "``",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "empty quoted name"
+   }
+  },
+  {
+   "text": "a b",
+   "error": {
+    "line": 1,
+    "column": 3,
+    "message": "unexpected 'b'"
+   }
+  },
+  {
+   "text": "sqrt x",
+   "error": {
+    "line": 1,
+    "column": 6,
+    "message": "unexpected 'x'"
+   }
+  },
+  {
+   "text": "1 2",
+   "error": {
+    "line": 1,
+    "column": 3,
+    "message": "unexpected '2'"
+   }
+  },
+  {
+   "text": "a @ b",
+   "error": {
+    "line": 1,
+    "column": 3,
+    "message": "unexpected character '@'"
+   }
+  },
+  {
+   "text": "a ! b",
+   "error": {
+    "line": 1,
+    "column": 3,
+    "message": "unexpected character '!'"
+   }
+  },
+  {
+   "text": "é",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "unexpected 'é'"
+   }
+  },
+  {
+   "text": "NOT",
+   "error": {
+    "line": 1,
+    "column": 4,
+    "message": "expected an operand, found the end of the text"
+   }
+  },
+  {
+   "text": "a AND",
+   "error": {
+    "line": 1,
+    "column": 6,
+    "message": "expected an operand, found the end of the text"
+   }
+  },
+  {
+   "text": ")",
+   "error": {
+    "line": 1,
+    "column": 1,
+    "message": "expected an operand, found ')'"
+   }
+  }
+ ]
+}

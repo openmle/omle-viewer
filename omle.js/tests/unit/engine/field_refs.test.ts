@@ -48,8 +48,7 @@ describe('field references', () => {
       name: 'd', domain: 'omle.core', op: 'Derive',
       inputs: [{ name: { value: 'm', field: 'c_i' } }, { name: { value: 'm', field: 'b_i' } }],
       outputs: [{ name: 'y' }],
-      attributes: [{ name: 'expr', expr: { apply: { function: 'sub', arguments: [
-        { ref: { value: 'm', field: 'c_i' } }, { ref: { value: 'm', field: 'b_i' } }] } } }],
+      attributes: [{ name: 'expr', expr: 'm.c_i - m.b_i' }],
     } as Node;
     const out = run(threeColumns([derive]));
     expect(Array.from(out['y'].data as Float64Array)).toEqual([90.5, 180.25]);

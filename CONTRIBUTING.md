@@ -20,6 +20,18 @@ The format being visualised is defined in
 [omle](https://github.com/openmle/omle). The viewer runs against the engine's
 source in `omle.js/`, so a change to both lands, and is tested, in one commit.
 
+The other repositories of the ecosystem. Please open a change against the one
+that owns the code:
+
+| Repository | Owns |
+|---|---|
+| [omle](https://github.com/openmle/omle) | Format, registries, validation, Python SDK |
+| [omle-convert](https://github.com/openmle/omle-convert) | Converters from trained models to `.omle` |
+| [omle-runtime](https://github.com/openmle/omle-runtime) | C++ inference runtime, Python/Java bindings |
+| [omle-spark](https://github.com/openmle/omle-spark) | Spark ML transformer that scores OMLE models, from Scala or PySpark |
+| [omle-server](https://github.com/openmle/omle-server) | REST and gRPC inference server built on omle-runtime |
+| [omle-models](https://github.com/openmle/omle-models) | Example models in the OMLE format, the notebooks that export them, and links to open each in the viewer |
+
 ## The build step you cannot skip
 
 The Python package serves a single self-contained HTML bundle at

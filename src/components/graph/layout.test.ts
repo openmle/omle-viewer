@@ -110,7 +110,6 @@ describe('typeLabel', () => {
   test('float64 with shape', () => expect(typeLabel({ dtype: 'FLOAT64', shape: [10] })).toBe('F64[10]'));
   test('dynamic dimension', () => expect(typeLabel({ dtype: 'FLOAT32', shape: [-1, 4] })).toBe('F32[N×4]'));
   test('int64', () => expect(typeLabel({ dtype: 'INT64', shape: [3] })).toBe('I64[3]'));
-  // UINT8: replace('INT','I') fires first (UINT8 → UI8), then replace('UINT','U') has nothing to match
   test('uint8', () => expect(typeLabel({ dtype: 'UINT8', shape: [2] })).toBe('UI8[2]'));
   test('DATA_TYPE_UNSPECIFIED becomes empty prefix', () => {
     expect(typeLabel({ dtype: 'DATA_TYPE_UNSPECIFIED', shape: [2] })).toBe('[2]');
@@ -118,7 +117,7 @@ describe('typeLabel', () => {
   test('no shape → only dtype', () => {
     expect(typeLabel({ dtype: 'FLOAT32' })).toBe('F32');
   });
-  test('STRING type', () => expect(typeLabel({ dtype: 'STRING', shape: [5] })).toBe('STRING[5]'));
+  test('STRING type', () => expect(typeLabel({ dtype: 'STRING', shape: [5] })).toBe('STR[5]'));
 });
 
 // ── computeLineage ────────────────────────────────────────────────────────────

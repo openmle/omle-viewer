@@ -10,13 +10,21 @@
 import type { Expression } from '../ir.js';
 import type { TensorData } from './ops.js';
 import { erf, erfc, ppnd16 } from './special.js';
+import { STRING_FUNCTIONS, stringFunction } from './strings.js';
+import { DATE_FUNCTIONS, dateFunction } from './datetime.js';
+import { RowErrorSignal } from './row_errors.js';
+import { formatDate, javaNumberString } from './format.js';
 
-export type Value = number | string;
+/** A value in an expression: a number (NaN its null), a string, or null, a
+ *  null string (StringList.null_indices; the empty string is a value). */
+export type Value = number | string | null;
 type NS = Map<string, TensorData>;
 
 const NULL = NaN;
-const isNull = (v: Value) => typeof v === 'number' && Number.isNaN(v);
+const isNull = (v: Value) => v === null || (typeof v === 'number' && Number.isNaN(v));
 const num = (v: Value): number => (typeof v === 'number' ? v : NaN);
+/** A string argument: its text, or null for a null one (or a number's null). */
+const text = (v: Value): string | null => (isNull(v) ? null : String(v));
 const bool = (c: boolean) => (c ? 1 : 0);
 const SQRT2 = Math.SQRT2;
 const INV_SQRT_2PI = 0.3989422804014327;
@@ -35,11 +43,14 @@ function daysToYear(year: number): number {
 /** ECMAScript's Number.prototype.toString, a null as the empty string. */
 const numberString = (x: number) => (Number.isNaN(x) ? '' : String(x));
 
-/** A number by its decimal text, the whole string; null when it is not one. */
+/** cast's parse of a string: a decimal number, the whole string bar spaces,
+ *  or inf / infinity in any case, with a sign; anything else (nan included)
+ *  is null. omle-runtime's parse_decimal reads the same. */
 function parseNumber(s: string): number {
   const t = s.replace(/^ +| +$/g, '');
-  if (t === '' || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$|^[+-]?(Infinity|inf|nan|NaN)$/i.test(t)) return NULL;
-  return Number(t.replace(/^([+-]?)inf$/i, '$1Infinity'));
+  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return Number(t);
+  const inf = /^([+-]?)inf(inity)?$/i.exec(t);
+  return inf ? (inf[1] === '-' ? -Infinity : Infinity) : NULL;
 }
 
 // Code points, so lengths and positions are counted as the spec counts them.
@@ -69,7 +80,6 @@ function compare(x: Value, y: Value, test: (c: number) => boolean): number {
 }
 
 function equal(x: Value, y: Value): number {
-  if (typeof x === 'string' || typeof y === 'string') return bool(x === y);
   return isNull(x) || isNull(y) ? NULL : bool(x === y);
 }
 
@@ -95,6 +105,8 @@ const UNARY: Record<string, (x: number) => number> = {
   sin: Math.sin, cos: Math.cos, tan: Math.tan,
   asin: Math.asin, acos: Math.acos, atan: Math.atan,
   sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+  asinh: Math.asinh, acosh: (x: number) => (x < 1 ? NaN : Math.acosh(x)),
+  atanh: (x: number) => (Math.abs(x) > 1 ? NaN : Math.atanh(x)),
   // Ties away from zero (Spark's ROUND); rint to even (Spark's RINT, BROUND).
   round: x => Math.sign(x) * Math.round(Math.abs(x)),
   rint: x => {
@@ -172,9 +184,11 @@ function literal(e: Expression): Value | undefined {
 function ref(name: string, row: number, ns: NS): Value {
   const td = ns.get(name);
   if (!td) throw new Error(`expression: "${name}" is not defined`);
+  const err = td.rowErrors?.get(row);
+  if (err) throw new RowErrorSignal(err);          // what reads a row in error is in error
   const cols = td.shape.length >= 2 ? td.shape.slice(1).reduce((a, b) => a * b, 1) : 1;
   const v = (td.data as ArrayLike<unknown>)[row * cols];
-  if (v === null || v === undefined) return td.dtype === 'STRING' ? '' : NULL;
+  if (v === null || v === undefined) return td.dtype === 'STRING' ? null : NULL;
   if (typeof v === 'string') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
   return Number(v);
@@ -187,8 +201,8 @@ function ref(name: string, row: number, ns: NS): Value {
 const NUMERIC_CALLS = new Set([
   'add', 'sub', 'mul', 'div', 'floordiv', 'mod', 'neg', 'abs', 'sum', 'avg', 'product', 'pow',
   'sqrt', 'exp', 'log', 'log2', 'log10', 'ln1p', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan',
-  'sinh', 'cosh', 'tanh', 'expm1', 'hypot', 'round', 'rint', 'floor', 'ceil', 'sign', 'threshold',
-  'min', 'max', 'clip', 'equal', 'not_equal', 'less_than', 'less_or_equal', 'greater_than',
+  'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'cbrt', 'atan2', 'expm1', 'hypot', 'round', 'rint', 'floor', 'ceil', 'sign', 'threshold',
+  'min', 'max', 'greatest', 'least', 'clip', 'equal', 'not_equal', 'less_than', 'less_or_equal', 'greater_than',
   'greater_or_equal', 'erf', 'stdNormalPDF', 'stdNormalCDF', 'stdNormalIDF', 'normalPDF',
   'normalCDF', 'normalIDF',
 ]);
@@ -213,11 +227,45 @@ export function evalExpr(expr: Expression, row: number, ns: NS): Value {
   return evalCall(expr, row, ns, false);
 }
 
+// ── The model's own functions (OMLEModel.functions, DefineFunction) ──────────
+
+/** A user-defined function: its parameters and its body's tree. */
+export interface UserFunction { params: string[]; body: Expression }
+let userFunctions: ReadonlyMap<string, UserFunction> | undefined;
+
+/** Run f with fns as the functions a call may name besides the registry's
+ *  (the Derive executor sets the model's). */
+export function withUserFunctions<T>(fns: ReadonlyMap<string, UserFunction> | undefined, f: () => T): T {
+  const previous = userFunctions;
+  userFunctions = fns;
+  try { return f(); } finally { userFunctions = previous; }
+}
+
+/** A call of a user-defined function: its body, each parameter the value of
+ *  its argument on this row (rule 13.5: the body reads only its parameters). */
+function callUserFunction(uf: UserFunction, name: string, args: Value[]): Value {
+  if (args.length !== uf.params.length)
+    throw new Error(`expression: function '${name}' expects ${uf.params.length} argument(s), got ${args.length}`);
+  const params: NS = new Map();
+  uf.params.forEach((p, k) => {
+    const v = args[k]!;
+    params.set(p, typeof v === 'string' || v === null
+      ? { dtype: 'STRING', shape: [1], data: [v] }
+      : { dtype: 'FLOAT64', shape: [1], data: new Float64Array([v]) });
+  });
+  return evalExpr(uf.body, 0, params);
+}
+
 function evalCall(expr: Expression, row: number, ns: NS, narrow: boolean): Value {
   const lit = literal(expr);
   if (lit !== undefined) return lit;
   if (expr.ref) return ref(expr.ref.value ?? '', row, ns);
   if (!expr.apply) throw new Error('expression: empty');
+  const own = userFunctions?.get(expr.apply.function ?? '');
+  if (own) {
+    const values = (expr.apply.arguments ?? []).map(a => evalExpr(a, row, ns));
+    return callUserFunction(own, expr.apply.function!, values);
+  }
   const fn = baseName(expr.apply.function ?? '');
   const args = expr.apply.arguments ?? [];
   const arg = (i: number) => {
@@ -230,12 +278,44 @@ function evalCall(expr: Expression, row: number, ns: NS, narrow: boolean): Value
     case 'if': {
       if (args.length !== 3) break;
       const c = num(arg(0));
-      if (Number.isNaN(c)) return typeof arg(1) === 'string' ? '' : NULL;  // null condition
+      if (Number.isNaN(c)) return typeof arg(1) === 'string' || arg(1) === null ? null : NULL;  // null condition
       return c !== 0 ? arg(1) : arg(2);
     }
     case 'coalesce': {
       for (let i = 0; i < args.length; i++) { const v = arg(i); if (!isNull(v)) return v; }
       return NULL;
+    }
+    // omle.functions 0.3's SQL conditionals.
+    case 'case_when': {
+      // The first true condition's value; a null condition is not true.
+      // Only the conditions up to it and the value selected are evaluated.
+      if (args.length < 3 || args.length % 2 === 0) break;
+      for (let k = 0; k + 1 < args.length; k += 2) {
+        const c = num(arg(k));
+        if (!Number.isNaN(c) && c !== 0) return arg(k + 1);
+      }
+      return arg(args.length - 1);
+    }
+    case 'between': {
+      // and(x >= lo, x <= hi), with and's three-valued logic.
+      if (args.length !== 3) break;
+      const call = (f: string, a: Expression[]): Expression => ({ apply: { function: f, arguments: a } });
+      return evalExpr(call('and', [call('greater_or_equal', [args[0]!, args[1]!]),
+                                   call('less_or_equal', [args[0]!, args[2]!])]), row, ns);
+    }
+    case 'nullif': {
+      if (args.length !== 2) break;
+      const x = arg(0);
+      if (equal(x, arg(1)) === 1) return typeof x === 'string' ? null : NULL;
+      return x;
+    }
+    case 'greatest': case 'least': {
+      // The largest / smallest argument that is not null; null when all are.
+      if (args.length === 0) break;
+      let r = NULL;
+      for (const v of all().map(num))
+        if (!Number.isNaN(v) && (Number.isNaN(r) || (fn === 'greatest' ? v > r : v < r))) r = v;
+      return r;
     }
     case 'sum': case 'avg': case 'product': {
       if (args.length === 0) break;
@@ -246,32 +326,53 @@ function evalCall(expr: Expression, row: number, ns: NS, narrow: boolean): Value
     }
     case 'in': case 'not_in': {
       if (args.length < 2) break;
-      const x = arg(0);
-      if (isNull(x)) return NULL;
-      const found = args.slice(1).some((_, i) => arg(i + 1) === x);
-      return bool(found === (fn === 'in'));
+      const [x, ...candidates] = all();            // every argument is looked at
+      if (isNull(x!)) return NULL;
+      return bool(candidates.some(c => c === x) === (fn === 'in'));
     }
+    case 'format_date': {
+      if (args.length < 2) break;
+      return formatDate(args, num(arg(0)), ns) ?? null;
+    }
+    case 'number_to_string': {
+      if (args.length !== 2) break;
+      const style = literal(args[1]!);
+      if (style !== 'java_double' && style !== 'java_float')
+        throw new Error('expression: number_to_string: style must be "java_double" or "java_float" (rule 12.10)');
+      return javaNumberString(num(arg(0)), style === 'java_float') ?? null;
+    }
+    case 'error_if': {
+      if (args.length !== 3) break;
+      const c = num(arg(0));
+      if (!Number.isNaN(c) && c !== 0)
+        throw new RowErrorSignal({ node: '', reason: String(literal(args[1]!) ?? 'error_if') });
+      return arg(2);
+    }
+    // Null of either kind: a number's NaN or a null string (a string is not null).
+    case 'is_missing': case 'isnull': if (args.length === 1) return bool(isNull(arg(0))); break;
+    case 'is_not_missing': if (args.length === 1) return bool(!isNull(arg(0))); break;
     case 'equal': if (args.length === 2) return equal(arg(0), arg(1)); break;
     case 'not_equal': if (args.length === 2) { const e = equal(arg(0), arg(1)); return Number.isNaN(e) ? e : 1 - e; } break;
     case 'map_values': {
       if (args.length < 3) break;
+      all();                                       // every argument is looked at
       const x = arg(0);
       const pairs = Math.floor((args.length - 1) / 2);
       const hasDefault = (args.length - 1) % 2 === 1;
       const stringResult = [...Array(pairs).keys()].some(p => typeof arg(2 + 2 * p) === 'string') ||
         (hasDefault && typeof arg(args.length - 1) === 'string');
-      if (isNull(x)) return stringResult ? '' : NULL;
+      if (isNull(x)) return stringResult ? null : NULL;
       for (let p = 0; p < pairs; p++)
         if (arg(1 + 2 * p) === x) return arg(2 + 2 * p);
-      return hasDefault ? arg(args.length - 1) : stringResult ? '' : NULL;
+      return hasDefault ? arg(args.length - 1) : stringResult ? null : NULL;
     }
     case 'cast': {
       const t = args.length === 2 ? literal(args[1]!) : undefined;
       if (typeof t !== 'string') throw new Error('expression: cast needs a target type literal');
       const to = t.toUpperCase();
       const x = arg(0);
-      if (to === 'STRING') return typeof x === 'string' ? x : numberString(x);
-      const v = typeof x === 'string' ? parseNumber(x) : x;
+      if (to === 'STRING') return isNull(x) ? null : typeof x === 'string' ? x : numberString(x as number);
+      const v = typeof x === 'string' ? parseNumber(x) : num(x);
       if (Number.isNaN(v)) return NULL;
       if (/^U?INT/.test(to)) return Math.trunc(v);
       if (to === 'FLOAT32') return Math.fround(v);
@@ -280,26 +381,44 @@ function evalCall(expr: Expression, row: number, ns: NS, narrow: boolean): Value
       throw new Error(`expression: cast to ${to} is not supported`);
     }
     // Strings
-    case 'concat': return all().map(v => (typeof v === 'string' ? v : numberString(v))).join('');
-    case 'lower': if (args.length === 1) return String(arg(0)).toLowerCase(); break;
-    case 'upper': if (args.length === 1) return String(arg(0)).toUpperCase(); break;
-    case 'trim': case 'ltrim': case 'rtrim':
-      if (args.length === 1) return trimSpaces(String(arg(0)), fn !== 'rtrim', fn !== 'ltrim');
-      break;
+    case 'concat': {
+      // Null where any part is null, as omle-runtime's concat.
+      const parts = all();
+      if (parts.some(isNull)) return null;
+      return parts.map(v => (typeof v === 'string' ? v : numberString(v as number))).join('');
+    }
+    case 'lower': case 'upper': {
+      if (args.length !== 1) break;
+      const s = text(arg(0));
+      return s === null ? null : fn === 'lower' ? s.toLowerCase() : s.toUpperCase();
+    }
+    case 'trim': case 'ltrim': case 'rtrim': {
+      if (args.length !== 1) break;
+      const s = text(arg(0));
+      return s === null ? null : trimSpaces(s, fn !== 'rtrim', fn !== 'ltrim');
+    }
     case 'length': case 'char_length': {
       if (args.length !== 1) break;
       const s = arg(0);
       return typeof s === 'string' ? codePoints(s).length : NULL;
     }
-    case 'substring': case 'substr':
-      if (args.length === 2 || args.length === 3)
-        return substring(String(arg(0)), num(arg(1)), args.length === 3 ? num(arg(2)) : Infinity);
-      break;
+    case 'substring': case 'substr': {
+      if (args.length !== 2 && args.length !== 3) break;
+      const s = text(arg(0));
+      return s === null ? null : substring(s, num(arg(1)), args.length === 3 ? num(arg(2)) : Infinity);
+    }
     case 'replace': {
       if (args.length !== 3) break;
-      const s = String(arg(0)), from = String(arg(1)), to = String(arg(2));
+      const s = text(arg(0)), from = text(arg(1)), to = text(arg(2));
+      if (s === null || from === null || to === null) return null;
       return from === '' ? s : s.split(from).join(to);
     }
+    default:
+      if (STRING_FUNCTIONS.has(fn)) return stringFunction(fn, all());
+      if (DATE_FUNCTIONS.has(fn)) return dateFunction(fn, args, all(), ns);
+      break;
+  }
+  switch (fn) {
     case 'leaky_relu': {
       const x = num(arg(0)), a = args.length >= 2 ? num(arg(1)) : 0.01;
       return x > 0 ? x : a * x;

@@ -282,18 +282,6 @@ export interface NameRef {
   field?: string;
 }
 
-export interface Expression {
-  // kind oneof
-  literal?: Scalar;
-  ref?: NameRef;
-  apply?: Apply;
-}
-
-export interface Apply {
-  function: string;
-  arguments?: Expression[];
-}
-
 export interface Predicate {
   // kind oneof
   true_predicate?: TruePredicate;
@@ -332,7 +320,7 @@ export interface DefineFunction {
   parameters?: FunctionParameter[];
   result_data_type?: DataType;
   result_measure_level?: MeasureLevel;
-  body?: Expression;
+  body?: string;
   attributes?: Record<string, string>;
 }
 
@@ -402,7 +390,7 @@ export interface Attribute {
   tensor?: Tensor;
   sparse?: SparseTensor;
   type?: TensorType;
-  expr?: Expression;
+  expr?: string;
   predicate?: Predicate;
 }
 
@@ -654,6 +642,24 @@ export interface DenseLayer {
   bias?: TensorValue;
   activation: NNActivation;
   name?: string;
+}
+
+
+// ── The expression tree (omle docs/expression-syntax.md, section 10) ─────────
+// Not a proto message: a document stores an expression as text
+// (Attribute.expr, DefineFunction.body); this is the tree it parses to
+// (expression_text.ts: exprTree, bodyTree).
+
+export interface Expression {
+  // kind oneof
+  literal?: Scalar;
+  ref?: NameRef;
+  apply?: Apply;
+}
+
+export interface Apply {
+  function: string;
+  arguments?: Expression[];
 }
 
 

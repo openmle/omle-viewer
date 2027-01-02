@@ -1,4 +1,5 @@
 // Loading a model from a URL: link normalization, fetching, and format sniffing.
+import { fromJSON, fromProtoBinary, validate } from '@openmle/omle';
 
 /** Refuse anything larger, so a wrong link can't freeze the tab parsing it. */
 export const MAX_MODEL_BYTES = 200 * 1024 * 1024;
@@ -11,10 +12,11 @@ export const MAX_MODEL_BYTES = 200 * 1024 * 1024;
  * the bytes with CORS enabled. Every other URL is returned unchanged.
  */
 export function normalizeModelUrl(input: string): string {
-  const url = new URL(input.trim());
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('Only http(s) links are supported');
+  const value = input.trim();
+  if (!/^https?:\/\//i.test(value) || !URL.canParse(value)) {
+    throw new Error('Invalid model URL. Use a complete http:// or https:// link to an OMLE file.');
   }
+  const url = new URL(value);
   if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
     // /{owner}/{repo}/blob/{ref}/{path...}  or  /{owner}/{repo}/raw/{ref}/{path...}
     const m = url.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
@@ -55,6 +57,23 @@ export function sniffFormat(buf: ArrayBuffer): ModelFormat {
   return opened ? 'json' : 'proto';
 }
 
+export function parseModelBytes(buf: ArrayBuffer) {
+  if (!buf.byteLength) throw new Error('The file is empty. Choose an OMLE model file.');
+  try {
+    const model = sniffFormat(buf) === 'json'
+      ? fromJSON(new TextDecoder().decode(buf))
+      : fromProtoBinary(buf);
+    // Both decoders can accept unrelated data. Keep recognizable pipelines
+    // inspectable even when they have issues for the Validation section.
+    if (model.metadata?.format_version || model.nodes?.some(node => node.op || node.composite)) {
+      return { model, validation: validate(model) };
+    }
+  } catch {
+    // Avoid exposing raw protobuf offsets or fragments of an invalid response.
+  }
+  throw new Error('Could not read this file as an OMLE model. Choose a binary .omle file or an OMLE JSON document.');
+}
+
 /** A Git LFS pointer is a tiny text file standing in for the real model. */
 export function isGitLfsPointer(buf: ArrayBuffer): boolean {
   if (buf.byteLength > 1024) return false;
@@ -69,26 +88,21 @@ export async function fetchModelBytes(
 ): Promise<{ url: string; buf: ArrayBuffer }> {
   const url = normalizeModelUrl(rawUrl);
 
-  let res: Response;
-  try {
-    res = await fetchImpl(url, { signal });
-  } catch {
-    // fetch() rejects with an opaque TypeError for both network failures and
-    // CORS refusals; the browser deliberately doesn't say which.
-    throw new Error(
-      `Couldn't fetch the model. Either the server is unreachable, or it doesn't allow ` +
-      `the viewer to fetch files from it (CORS). Download the file and drop it here instead.`,
-    );
-  }
+  // A connection can fail before headers arrive or partway through the body.
+  const downloadFailed = (): never => {
+    throw new Error('Could not download the model. Check your network connection and whether the server allows cross-origin requests (CORS).');
+  };
+  const res = await fetchImpl(url, { signal }).catch(downloadFailed);
   if (!res.ok) throw new Error(`Server returned HTTP ${res.status} ${res.statusText}`.trim());
 
   const declared = Number(res.headers.get('content-length'));
   if (declared > MAX_MODEL_BYTES) {
     throw new Error(`Model is ${(declared / 1e6).toFixed(0)} MB, over the ${MAX_MODEL_BYTES / 1e6} MB limit`);
   }
-
-  const contentType = res.headers.get('content-type') ?? '';
-  const buf = await res.arrayBuffer();
+  if (res.headers.get('content-type')?.includes('text/html')) {
+    throw new Error('This link returned a web page. Use a direct link to the OMLE file.');
+  }
+  const buf = await res.arrayBuffer().catch(downloadFailed);
   if (buf.byteLength > MAX_MODEL_BYTES) {
     throw new Error(`Model is over the ${MAX_MODEL_BYTES / 1e6} MB limit`);
   }
@@ -97,9 +111,6 @@ export async function fetchModelBytes(
       'This link points to a Git LFS placeholder, not the model itself. ' +
       'Use the file\'s "Download" link (media.githubusercontent.com) instead.',
     );
-  }
-  if (contentType.includes('text/html')) {
-    throw new Error('This link returned a web page, not a model file. Use a direct link to the file.');
   }
   return { url, buf };
 }

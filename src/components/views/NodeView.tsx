@@ -7,9 +7,9 @@ import { isAssociationRules, readRules } from '../../associationRules.ts';
 import { FONT } from '../typography.ts';
 import React, { useMemo, useState } from 'react';
 import type { Node, StepSnapshot, SerializedTensor, AnomalyDetection } from '@openmle/omle';
-import { scalarToNumber, tensorToData } from '@openmle/omle';
+import { exprTree, scalarToNumber, tensorToData } from '@openmle/omle';
 import { useApp } from '../../App.tsx';
-import { formatTensorShape, tvTensor } from '../shared/tensorValue.ts';
+import { formatDtype, formatTensorShape, tvTensor } from '../shared/tensorValue.ts';
 import { formatDuration } from '../shared/formatDuration.ts';
 import { InspectorTabs } from '../shared/InspectorTabs.tsx';
 import { JsonView } from '../shared/JsonView.tsx';
@@ -146,7 +146,7 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
           {(node.outputs ?? []).map((out, i) => {
             const t = out.type;
             const shape = t?.shape?.length ? `[${t.shape.map((d: number | string) => Number(d) <= 0 ? 'N' : d).join('×')}]` : '';
-            const dtype = t?.dtype ?? '';
+            const dtype = formatDtype(t?.dtype);
             return (
               <div key={i} style={styles.ioRow}>
                 <span style={styles.ioArrow}>←</span>
@@ -187,8 +187,8 @@ function StaticSummary({ node, dispatch }: { node: Node; dispatch: React.Dispatc
                   }
                   {expanded && (
                     <div style={styles.inlineTensorExpanded}>
-                      <CopyButton label="Copy tensor values" getText={() => tensorValuesJson(attr.tensor, attr.sparse)} />
-                      <JsonView value={attr.tensor ?? attr.sparse} inline />
+                      <JsonView value={attr.tensor ?? attr.sparse} inline
+                        action={<CopyButton label="Copy tensor values" getText={() => tensorValuesJson(attr.tensor, attr.sparse)} />} />
                     </div>
                   )}
                 </React.Fragment>
@@ -318,7 +318,7 @@ function TensorValue({ name, tensor, role, fields }: {
           {name.split(/(\.)/).map((part, i) => i % 2
             ? <React.Fragment key={i}>{part}<wbr /></React.Fragment> : part)}
         </span>
-        <span style={styles.tvMeta}>{dtype} · {formatTensorShape(shape)}</span>
+        <span style={styles.tvMeta}>{formatDtype(dtype) || '—'} · {formatTensorShape(shape)}</span>
       </div>
       {fields && <OutputFields output={name} names={fields} />}
       {capture && <div className="capture-note">{capture}</div>}
@@ -540,8 +540,8 @@ function InlineTensorCell({ tensor }: { tensor: import('@openmle/omle').Tensor }
       </button>
       {expanded && (
         <div style={styles.inlineTensorExpanded}>
-          <CopyButton label="Copy tensor values" getText={() => tensorValuesJson(tensor)} />
-          <JsonView value={tensor} inline />
+          <JsonView value={tensor} inline
+            action={<CopyButton label="Copy tensor values" getText={() => tensorValuesJson(tensor)} />} />
         </div>
       )}
     </>
@@ -753,7 +753,8 @@ function attrValue(attr: import('@openmle/omle').Attribute): string {
   if (attr.tensor_ref) return `tensor:${attr.tensor_ref.id}`;
   if (attr.tensor)  return `tensor:${tensorShape(attr.tensor)}`;
   if (attr.sparse)  return `sparse:${tensorShape(attr.sparse)}`;
-  if (attr.expr)    return formatExpr(attr.expr);
+  const tree = exprTree(attr);
+  if (tree) return formatExpr(tree);
   return '—';
 }
 

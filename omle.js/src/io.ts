@@ -6,13 +6,15 @@
 //  - bytes as base64 strings
 //  - tensor typed payloads as flat arrays (float32_data: [1,2,3], not {values:[1,2,3]})
 
+import { readExpressions } from './expression_text.js';
 import type { OMLEModel } from './ir.js';
 
 // ── JSON ──────────────────────────────────────────────────────────────────────
 
 export function fromJSON(json: string | object): OMLEModel {
   const raw = typeof json === 'string' ? JSON.parse(json) : json;
-  return flattenListWrappers(raw) as OMLEModel;
+  // Expressions are text: parsed here (their trees: exprTree, bodyTree).
+  return readExpressions(flattenListWrappers(raw) as OMLEModel);
 }
 
 // Collapse proto list-wrapper objects ({ values: [...] }) to plain arrays.

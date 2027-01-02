@@ -1,0 +1,63 @@
+{
+ "description": "User-defined functions (DefineFunction): shared cases, run by omle-runtime and omle.js (execution) and by omle's validator. Each valid case is a model with the functions and one Derive node, out = expr, over inputs x and y of dtype (FLOAT64 unless given); want is out row by row (\"NaN\" a null), row_errors the rows in error. Each invalid case names the validation rule it breaks.",
+ "valid": [
+  {"name": "a call", "functions": [{"name": "twice", "parameters": ["v"], "body": "v * 2.0"}],
+   "expr": "twice(x) + 1.0", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [3.0, 101.0, 1001.0, "NaN"]},
+  {"name": "a function calling a function", "functions": [
+     {"name": "twice", "parameters": ["v"], "body": "v * 2.0"},
+     {"name": "quad", "parameters": ["v"], "body": "twice(twice(v))"}],
+   "expr": "quad(x)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [4.0, 200.0, 2000.0, "NaN"]},
+  {"name": "several parameters, named like a runtime's helper", "functions": [
+     {"name": "clamp", "parameters": ["v", "lo", "hi"], "body": "greatest(lo, least(v, hi))"}],
+   "expr": "clamp(x, 0.0, 100.0)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [1.0, 50.0, 100.0, 100.0]},
+  {"name": "a conditional body, a null argument", "functions": [
+     {"name": "bucket", "parameters": ["v"], "body": "case_when(v < 10.0, 0.0, v < 100.0, 1.0, 2.0)"}],
+   "expr": "bucket(x)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [0.0, 1.0, 2.0, 2.0]},
+  {"name": "a parameter shadows the input of its name (rule 13.6)", "functions": [
+     {"name": "tenfold", "parameters": ["x"], "body": "x * 10.0"}],
+   "expr": "tenfold(y)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [20.0, 30.0, 40.0, 50.0]},
+  {"name": "an argument that is an expression, a parameter read twice", "functions": [
+     {"name": "sq_dist", "parameters": ["a", "b"], "body": "(a - b) * (a - b)"}],
+   "expr": "sq_dist(x, y * 2.0)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [9.0, 1936.0, 242064.0, "NaN"]},
+  {"name": "a row error in a body", "functions": [
+     {"name": "checked", "parameters": ["v"], "body": "error_if(v > 100.0, 'too big', v)"}],
+   "expr": "checked(x)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [1.0, 50.0, "NaN", "NaN"], "row_errors": [2]},
+  {"name": "a call in a branch case_when does not take is not evaluated", "functions": [
+     {"name": "checked", "parameters": ["v"], "body": "error_if(v > 100.0, 'too big', v)"}],
+   "expr": "case_when(x < 100.0, checked(x), 0.0)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [1.0, 50.0, 0.0, 0.0], "row_errors": []},
+  {"name": "a float32 literal in a body sets its precision", "functions": [
+     {"name": "third", "parameters": ["v"], "body": "v / 3.0f"}],
+   "expr": "third(x)", "inputs": {"x": [1.0, 50.0, 500.0, "NaN"], "y": [2.0, 3.0, 4.0, 5.0]},
+   "want": [0.3333333432674408, 16.66666603088379, 166.6666717529297, "NaN"]},
+  {"name": "strings", "dtype": "STRING", "functions": [
+     {"name": "greet", "parameters": ["s", "t"], "body": "concat(concat('hi ', s), t)"}],
+   "expr": "greet(x, y)", "inputs": {"x": ["a", "b"], "y": ["!", "?"]},
+   "want": ["hi a!", "hi b?"]}
+ ],
+ "invalid": [
+  {"name": "a function calling itself", "rule": "13.7",
+   "functions": [{"name": "f", "parameters": ["v"], "body": "f(v) + 1.0"}], "expr": "f(x)"},
+  {"name": "two functions calling each other", "rule": "13.7",
+   "functions": [{"name": "a", "parameters": ["v"], "body": "b(v)"}, {"name": "b", "parameters": ["v"], "body": "a(v)"}],
+   "expr": "a(x)"},
+  {"name": "a body reading a value that is not a parameter", "rule": "13.5",
+   "functions": [{"name": "f", "parameters": ["v"], "body": "v + y"}], "expr": "f(x)"},
+  {"name": "two functions of one name", "rule": "13.1",
+   "functions": [{"name": "f", "parameters": ["v"], "body": "v"}, {"name": "f", "parameters": ["v"], "body": "v * 2.0"}],
+   "expr": "f(x)"},
+  {"name": "a function named like an imported one", "rule": "13.2",
+   "functions": [{"name": "sqrt", "parameters": ["v"], "body": "v"}], "expr": "x"},
+  {"name": "two parameters of one name", "rule": "13.3",
+   "functions": [{"name": "f", "parameters": ["v", "v"], "body": "v"}], "expr": "f(x, x)"},
+  {"name": "a body that does not parse", "rule": "12.12",
+   "functions": [{"name": "f", "parameters": ["v"], "body": "v *"}], "expr": "x"}
+ ]
+}

@@ -12,12 +12,21 @@ test('older layouts ignore obsolete sidebar settings, retain sizes and show pane
   expect(loadLayout().panels).toEqual({ bottom: true, inspector: false });
 });
 
-test('panel visibility round trips with the last visible sizes', () => {
+test('unknown graph directions fall back to left-right without losing other preferences', () => {
+  vi.stubGlobal('window', {
+    localStorage: { getItem: () => '{"graphDirection":"invalid","bottomTab":"inference"}' },
+  });
+  expect(loadLayout()).toMatchObject({ graphDirection: 'LR', bottomTab: 'inference' });
+});
+
+test('graph direction round trips with panel visibility and the last visible sizes', () => {
   const store = new Map<string, string>();
   vi.stubGlobal('window', {
     localStorage: { getItem: store.get.bind(store), setItem: store.set.bind(store) },
   });
   const layout = { ...defaultLayout, panels: { bottom: false, inspector: true }, bottomHeight: 295 };
+  saveLayout({ ...layout, graphDirection: 'TB' });
+  expect(loadLayout()).toEqual({ ...layout, graphDirection: 'TB' });
   saveLayout(layout);
   expect(loadLayout()).toEqual(layout);
 });

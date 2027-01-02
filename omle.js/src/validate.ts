@@ -3,10 +3,13 @@
 // Produces a ValidationResult with errors and warnings.
 // Does not throw — callers can decide how to handle issues.
 
-import type { OMLEModel, Node, TensorRef, TensorValue, DefineFunction, Apply } from './ir.js';
+import { bodyTree, expressionError, exprTree, readExpressions } from './expression_text.js';
+import type { OMLEModel, Node, TensorRef, TensorValue, DefineFunction, Apply, Expression } from './ir.js';
 import { expandNodeInputs, expandFeatures, checkFieldReferences } from './resolve.js';
 import { FORMAT_VERSION } from './proto_descriptor.js';
-import { OPERATOR_NAMESPACES, FUNCTION_NAMESPACES } from './registry_names.js';
+import { OPERATOR_NAMESPACES, FUNCTION_NAMESPACES, LITERAL_ARGUMENTS } from './registry_names.js';
+import { compile, DialectError } from './engine/regex_dialect.js';
+import { compilePattern, DatePatternError, zoneOffsetMinutes } from './engine/datetime.js';
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -27,16 +30,14 @@ export interface ValidationResult {
 
 export function validate(model: OMLEModel): ValidationResult {
   const issues: ValidationIssue[] = [];
+  readExpressions(model);                          // a model built in code, not read
 
   checkMetadata(model, issues);
   checkInputsOutputs(model, issues);
   checkTensorEntries(model, issues);
   checkFeatures(model, issues);
   checkNodes(model, issues);
-  // A 0.6 document wrote a linear transform with task_type unspecified (rule
-  // 16.3.5 is 0.7's): see checkTaskTypes.
-  const fv = parseFormatVersion(model.metadata?.format_version ?? '');
-  checkTaskTypes(model.nodes ?? [], 'nodes', issues, !!fv && fv[0] === 0 && fv[1] < 7);
+  checkTaskTypes(model.nodes ?? [], 'nodes', issues);
   checkFieldRefs(model, issues);
   checkFunctions(model, issues);
   checkOutputResolution(model, issues);
@@ -75,11 +76,11 @@ export function parseFormatVersion(value: string): [number, number, number] | nu
 }
 
 /**
- * The oldest format whose field numbers this one keeps (omle's
- * OLDEST_FORMAT_VERSION). Before 1.0 a MINOR may renumber fields, and 0.6 did,
- * so a document older than this decodes into the wrong fields without an error.
+ * The oldest format this one reads (omle's OLDEST_FORMAT_VERSION). Before 1.0
+ * a MINOR may change anything: 0.8 stores expressions as text, and an older
+ * document has trees, in the same fields.
  */
-export const OLDEST_FORMAT_VERSION = '0.6.0';
+export const OLDEST_FORMAT_VERSION = '0.8.0';
 
 /**
  * Whether this library may read a model declaring `value` at all, by the rule
@@ -277,7 +278,7 @@ const TASK_BODIES = ['tree', 'tree_ensemble', 'naive_bayes', 'clustering', 'svm'
 /** Rules 16.0.1 and 16.3.5-16.3.7: a Linear's task_type is set, TRANSFORM
  *  (a linear transform) is for Linear only, and only a transform gives a
  *  TRANSFORMED_VALUE output. Composites' internal nodes too. */
-function checkTaskTypes(nodes: Node[], base: string, issues: ValidationIssue[], before07 = false) {
+function checkTaskTypes(nodes: Node[], base: string, issues: ValidationIssue[]) {
   for (const [i, node] of nodes.entries()) {
     const path = `${base}[${i}]`;
     for (const key of TASK_BODIES) {
@@ -290,18 +291,9 @@ function checkTaskTypes(nodes: Node[], base: string, issues: ValidationIssue[], 
     }
     const lin = node.linear;
     if (lin) {
-      let task = lin.task_type ?? 'TASK_TYPE_UNSPECIFIED';
+      const task = lin.task_type ?? 'TASK_TYPE_UNSPECIFIED';
       const outs = node.outputs ?? [];
-      // 0.6 left task_type optional and wrote a linear transform without one:
-      // a Linear whose outputs are transformed values (or have no role) is a
-      // TRANSFORM; any other had no task_type rule in 0.6.
-      const transformRoles = outs.every(o => !o.role || o.role === 'TRANSFORMED_VALUE'
-        || o.role === 'OUTPUT_ROLE_UNSPECIFIED');
-      const exempt = task === 'TASK_TYPE_UNSPECIFIED' && before07 && !transformRoles;
-      if (task === 'TASK_TYPE_UNSPECIFIED' && before07 && transformRoles) task = 'TRANSFORM';
-      if (exempt) {
-        // No task-type rule for it in 0.6.
-      } else if (task === 'TASK_TYPE_UNSPECIFIED') {
+      if (task === 'TASK_TYPE_UNSPECIFIED') {
         err(issues, `${path}.linear.task_type`,
           "a Linear's task_type must be set; a linear transform is TRANSFORM (rule 16.3.5)");
       } else if (task !== 'TRANSFORM') {
@@ -334,7 +326,7 @@ function checkTaskTypes(nodes: Node[], base: string, issues: ValidationIssue[], 
         }
       }
     }
-    if (node.composite) checkTaskTypes(node.composite.nodes ?? [], `${path}.composite.nodes`, issues, before07);
+    if (node.composite) checkTaskTypes(node.composite.nodes ?? [], `${path}.composite.nodes`, issues);
   }
 }
 
@@ -432,19 +424,35 @@ function checkFunctions(model: OMLEModel, issues: ValidationIssue[]) {
     if (!fn.name) {
       err(issues, `functions[${i}].name`, 'DefineFunction name is required');
     } else if (names.has(fn.name)) {
-      err(issues, `functions[${i}].name`, `Duplicate function name: ${fn.name}`);
+      err(issues, `functions[${i}].name`, `Duplicate function name: ${fn.name} (rule 13.1)`);
     } else {
       names.add(fn.name);
     }
+    // Rule 13.2: not the name of a function of an imported namespace.
+    const clash = (model.function_imports ?? []).find(imp => FUNCTION_NAMESPACES[imp.namespace ?? '']?.includes(fn.name ?? ''));
+    if (fn.name && clash)
+      err(issues, `functions[${i}].name`,
+        `Function "${fn.name}" is also a function of the imported namespace "${clash.namespace}" (rule 13.2)`);
     // Check for duplicate param names
     const paramNames = new Set<string>();
     for (const [j, p] of (fn.parameters ?? []).entries()) {
       if (paramNames.has(p.name)) {
         err(issues, `functions[${i}].parameters[${j}].name`,
-          `Duplicate parameter name: ${p.name}`);
+          `Duplicate parameter name: ${p.name} (rule 13.3)`);
       }
       paramNames.add(p.name);
     }
+    // Rule 13.5: the body reads its parameters only.
+    const read = new Set<string>();
+    const refs = (e?: Expression): void => {
+      if (!e) return;
+      if (e.ref?.value !== undefined) read.add(e.ref.value);
+      for (const a of e.apply?.arguments ?? []) refs(a);
+    };
+    refs(bodyTree(fn));
+    for (const name of [...read].filter(n => !paramNames.has(n)).sort())
+      err(issues, `functions[${i}]("${fn.name}").body`,
+        `Function "${fn.name}" reads "${name}", which is not one of its parameters (rule 13.5)`);
   }
   // Detect function call cycles (simple DFS)
   checkFunctionCycles(model.functions ?? [], issues);
@@ -473,7 +481,7 @@ function checkFunctionCycles(fns: DefineFunction[], issues: ValidationIssue[]) {
   for (const fn of fns) {
     if (!fn.name) continue;
     callGraph.set(fn.name, new Set());
-    collectCalls(fn.body, fn.name);
+    collectCalls(bodyTree(fn), fn.name);
   }
 
   // DFS cycle detection
@@ -492,7 +500,7 @@ function checkFunctionCycles(fns: DefineFunction[], issues: ValidationIssue[]) {
   }
   for (const fn of fns) {
     if (fn.name && dfs(fn.name)) {
-      err(issues, `functions[${fn.name}]`, `Recursive function call detected in: ${fn.name}`);
+      err(issues, `functions[${fn.name}]`, `Recursive function call detected in: ${fn.name} (rule 13.7)`);
     }
   }
 }
@@ -561,6 +569,81 @@ function checkOperatorImports(model: OMLEModel, issues: ValidationIssue[]) {
  * and must name one of its functions; an unqualified name must resolve in an
  * imported namespace. A vendor namespace's functions are not checked.
  */
+// The regular-expression functions: the pattern is argument 1, and
+// regex_extract's group argument 2 (rule 12.9).
+const REGEX_FUNCTIONS = new Set(['omle.functions.regex_matches', 'omle.functions.regex_replace',
+                                 'omle.functions.regex_extract', 'omle.functions.regex_split_part',
+                                 'omle.functions.regex_count', 'omle.functions.regex_find']);
+
+const literalValue = (e: Expression | undefined) => {
+  const l = e?.literal;
+  if (!l || e?.apply || e?.ref) return undefined;
+  return l.string_value ?? l.int_value ?? l.double_value ?? l.float_value ?? l.bool_value;
+};
+
+/**
+ * Rule 12.8: an argument the registry marks literal is an Expression literal.
+ * Rule 12.9: a regular-expression pattern is in the OMLE dialect, and
+ * regex_extract's group at most its number of groups.
+ */
+function checkLiteralArguments(apply: Apply, qualified: string, path: string,
+                               issues: ValidationIssue[]) {
+  const args = apply.arguments ?? [];
+  for (const k of LITERAL_ARGUMENTS[qualified] ?? []) {
+    if (k < args.length && literalValue(args[k]) === undefined)
+      err(issues, `${path}.args[${k}]`, `${qualified}: argument ${k} must be a literal (rule 12.8)`);
+  }
+  checkDateArguments(args, qualified, path, issues);
+  if (!REGEX_FUNCTIONS.has(qualified)) return;
+  const pattern = literalValue(args[1]);
+  if (typeof pattern !== 'string') return;               // 12.8 reported it
+  let groups: number;
+  try {
+    groups = compile(pattern).groups;
+  } catch (e) {
+    if (!(e instanceof DialectError)) throw e;
+    err(issues, `${path}.args[1]`, `${qualified}: ${e.message} (rule 12.9)`);
+    return;
+  }
+  if (qualified === 'omle.functions.regex_extract') {
+    const g = Number(literalValue(args[2]));
+    if (Number.isInteger(g) && (g < 0 || g > groups))
+      err(issues, `${path}.args[2]`,
+        `${qualified}: group ${g}, but the pattern has ${groups} group(s) (rule 12.9)`);
+  }
+}
+
+const DATE_UNITS = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second'];
+
+/** Rule 12.10: a date function's zone, pattern and unit. */
+function checkDateArguments(args: Expression[], qualified: string, path: string,
+                            issues: ValidationIssue[]) {
+  if (REGEX_FUNCTIONS.has(qualified)) return;
+  const fn = qualified.slice(qualified.lastIndexOf('.') + 1);
+  // error_if's message is a literal of no dialect (it was read as a zone).
+  if (fn === 'error_if') return;
+  for (const k of LITERAL_ARGUMENTS[qualified] ?? []) {
+    const v = literalValue(args[k]);
+    if (typeof v !== 'string') continue;                  // 12.8 reported it, or left out
+    const what = k === 1 && fn === 'date_trunc' ? 'unit'
+      : k === 1 && (fn.startsWith('parse_') || fn === 'format_date') ? 'pattern'
+      : fn === 'number_to_string' ? 'style' : 'zone';
+    let why: string | undefined;
+    if (what === 'style' && v !== 'java_double' && v !== 'java_float')
+      why = `style '${v}' is not java_double or java_float`;
+    if (what === 'pattern' && fn === 'format_date' && v === '') why = 'the pattern is empty (only parsing has the ISO form)';
+    if (what === 'unit' && !DATE_UNITS.includes(v)) why = `unit '${v}' is not one of ${DATE_UNITS.join(', ')}`;
+    if (what === 'zone' && zoneOffsetMinutes(v) === undefined) why = `zone '${v}' is not UTC or +HH:MM / -HH:MM up to 18:00`;
+    if (what === 'pattern' && !why) {
+      try { compilePattern(v); } catch (e) {
+        if (!(e instanceof DatePatternError)) throw e;
+        why = e.message.replace(/ \(rule 12\.10\)$/, '');
+      }
+    }
+    if (why) err(issues, `${path}.args[${k}]`, `${qualified}: ${why} (rule 12.10)`);
+  }
+}
+
 function checkFunctionImports(model: OMLEModel, issues: ValidationIssue[]) {
   const imported = (model.function_imports ?? []).map(imp => imp.namespace);
   const local = new Set((model.functions ?? []).map(fn => fn.name));
@@ -585,17 +668,42 @@ function checkFunctionImports(model: OMLEModel, issues: ValidationIssue[]) {
       err(issues, path,
         `Function "${name}" does not resolve in imported function namespaces [${imported.join(', ')}]`);
     }
+    if (!local.has(name)) {
+      const short = cut >= 0 ? name.slice(cut + 1) : name;
+      const home = ns ?? imported.find(n => defines(n, name));
+      if (home) checkLiteralArguments(apply, `${home}.${short}`, path, issues);
+      // Rule 12.13: case_when's condition/value pairs and default.
+      if (home === 'omle.functions' && short === 'case_when') {
+        const n = apply.arguments?.length ?? 0;
+        if (n < 3 || n % 2 === 0)
+          err(issues, path, `case_when: needs condition/value pairs and a default, an odd number of arguments (at least 3), got ${n} (rule 12.13)`);
+        for (let k = 0; k + 1 < n; k += 2) {
+          const lit = apply.arguments![k]!.literal;
+          if (lit && lit.bool_value === undefined)
+            err(issues, `${path}.args[${k}]`, 'case_when: a condition must be boolean (rule 12.13)');
+        }
+      }
+    }
     for (const [k, arg] of (apply.arguments ?? []).entries()) {
       if (arg.apply) check(arg.apply, `${path}.args[${k}]`);
     }
   }
 
+  // Rule 12.12: each expression's text parses.
   for (const [path, node] of walkNodes(model.nodes)) {
     for (const attr of node.attributes ?? []) {
-      if (attr.expr?.apply) check(attr.expr.apply, `${path}("${node.name}").attrs["${attr.name}"]`);
+      const where = `${path}("${node.name}").attrs["${attr.name}"]`;
+      const e = expressionError(attr);
+      if (e) err(issues, where, `${e.message} (rule 12.12)`);
+      const tree = exprTree(attr);
+      if (tree?.apply) check(tree.apply, where);
     }
   }
   for (const [i, fn] of (model.functions ?? []).entries()) {
-    if (fn.body?.apply) check(fn.body.apply, `functions[${i}]("${fn.name}").body`);
+    const where = `functions[${i}]("${fn.name}").body`;
+    const e = expressionError(fn);
+    if (e) err(issues, where, `${e.message} (rule 12.12)`);
+    const tree = bodyTree(fn);
+    if (tree?.apply) check(tree.apply, where);
   }
 }

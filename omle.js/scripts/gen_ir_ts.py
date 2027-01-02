@@ -345,10 +345,28 @@ PREAMBLE = f"""\
 //   - int64 values are represented as number (safe up to 2^53)
 """
 
-# Whole-type escape hatch, the counterpart to _EXTRA_MSG_FIELDS above, and
-# empty for the same reason: omle.proto is the source of truth for the IR, and
-# anything emitted here outlives its removal from the proto.
-STATIC_EXTRAS = ""
+# Whole-type escape hatch, the counterpart to _EXTRA_MSG_FIELDS above. The IR
+# comes from omle.proto, with one exception: the tree an expression's text
+# parses to, which no proto message holds since format 0.8 (a document stores
+# the text). Its source is omle's docs/expression-syntax.md, section 10.
+STATIC_EXTRAS = """
+// ── The expression tree (omle docs/expression-syntax.md, section 10) ─────────
+// Not a proto message: a document stores an expression as text
+// (Attribute.expr, DefineFunction.body); this is the tree it parses to
+// (expression_text.ts: exprTree, bodyTree).
+
+export interface Expression {
+  // kind oneof
+  literal?: Scalar;
+  ref?: NameRef;
+  apply?: Apply;
+}
+
+export interface Apply {
+  function: string;
+  arguments?: Expression[];
+}
+"""
 
 HELPERS = """
 // ── Runtime helpers (not auto-generated) ─────────────────────────────────────

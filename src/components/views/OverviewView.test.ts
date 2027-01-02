@@ -14,29 +14,42 @@ function overview(model: OMLEModel) {
   return renderToStaticMarkup(createElement(OverviewView, { visible: true }));
 }
 
-it('opens Embedded data by default with collapsed groups, separate from the runtime report', () => {
+it('orders the Inspector sections and keeps stored cases separate from runtime results', () => {
   const html = overview({
+    inputs: [{ name: 'X' }], targets: [{ name: 'y' }], outputs: [{ name: 'prediction' }], nodes: [{ name: 'predict' }],
     sample_inputs: { cases: [{}, {}] }, warmup: { cases: [{ repeat: 4 }] },
-    verification: { cases: [{}] }, tensor_entries: [{ id: 'x' }],
+    verification: { cases: [{}] }, functions: [{ name: 'scale' }], tensor_entries: [{ id: 'x' }],
   });
-  expect(html).toContain('<details open=""><summary>Embedded data</summary>');
-  const [model, data] = html.split('<nav aria-label="Embedded data">');
-  expect(model).not.toContain('Tensors');
-  const [groups, report] = data.split('</nav>');
-  expect(groups).not.toContain('<details open');
-  expect([...groups.matchAll(/<summary>([^<]+)<span class="overview-count">(\d+)<\/span>/g)]
-    .map(match => match.slice(1))).toEqual([
-    ['Samples', '2'], ['Warmup', '1'], ['Verification cases', '1'], ['Tensors', '1'],
+  expect([...html.matchAll(/<details open=""><summary>([^<]+)<\/summary>/g)].map(m => m[1]))
+    .toEqual(['Overview', 'Pipeline', 'Cases', 'Resources']);
+  const sections = [...html.matchAll(/<nav aria-label="([^"]+)">(.*?)<\/nav>/g)];
+  expect(sections.map(([, title, groups]) => {
+    expect(groups).not.toContain('<details open');
+    return [title, [...groups.matchAll(/<summary>([^<]+)<span class="overview-count">(\d+)<\/span>/g)]
+      .map(match => match.slice(1))];
+  })).toEqual([
+    ['Pipeline', [['Inputs', '1'], ['Targets', '1'], ['Outputs', '1'], ['Nodes', '1']]],
+    ['Cases', [['Verification', '1'], ['Warmup', '1'], ['Samples', '2']]],
+    ['Resources', [['Functions', '1'], ['Tensors', '1']]],
   ]);
+  const report = html.slice(html.lastIndexOf('</nav>'));
   expect(report).toContain('data-inspector-section="verification"');
   expect(report).toContain('1/1 passed');
 });
 
-it('hides empty groups and omits Embedded data entirely when no entries are present', () => {
-  const empty = { sample_inputs: { cases: [] }, warmup: {}, tensor_entries: [] };
-  expect(overview(empty)).not.toContain('Embedded data');
-  const html = overview({ ...empty, tensor_entries: [{ id: 'weights' }] });
-  expect(html).toContain('Embedded data');
-  expect(html).toContain('Tensors');
-  expect(html).not.toMatch(/Samples|Warmup|Verification cases/);
+it('hides empty groups and shows Cases and Resources independently', () => {
+  const empty = { sample_inputs: { cases: [] }, warmup: {}, tensor_entries: [], functions: [] };
+  expect(overview(empty)).not.toMatch(/Cases|Resources/);
+  const samples = overview({ ...empty, sample_inputs: { cases: [{}] } });
+  expect(samples).toContain('Cases');
+  expect(samples).toContain('Samples');
+  expect(samples).not.toMatch(/Warmup|Verification|Resources/);
+  const tensors = overview({ ...empty, tensor_entries: [{ id: 'weights' }] });
+  expect(tensors).toContain('Resources');
+  expect(tensors).toContain('Tensors');
+  expect(tensors).not.toMatch(/Cases|Functions/);
+  const functions = overview({ ...empty, functions: [{ name: 'scale' }] });
+  expect(functions).toContain('Resources');
+  expect(functions).toContain('Functions');
+  expect(functions).not.toMatch(/Cases|Tensors/);
 });

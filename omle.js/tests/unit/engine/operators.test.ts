@@ -4,6 +4,7 @@
 // weighted votes were also checked against scikit-learn and Spark on
 // converted models.
 
+import { formatExpression } from '../../../src/expression_text.js';
 import { describe, test, expect } from 'vitest';
 import { Engine } from '../../../src/engine/executor.js';
 import { javaDoubleString } from '../../../src/engine/operators.js';
@@ -274,7 +275,7 @@ describe('omle.core Derive over a matrix', () => {
   test('evaluated per column, the input standing for each column', () => {
     const expr = { apply: { function: 'omle.functions.mul', arguments: [
       { ref: { value: 'x' } }, { literal: { double_value: 3 } }] } };
-    const o = run('Derive', { x: f64([2, 2], [1, 2, 3, 4]) }, [{ name: 'expr', expr } as never]);
+    const o = run('Derive', { x: f64([2, 2], [1, 2, 3, 4]) }, [{ name: 'expr', expr: formatExpression(expr) } as never]);
     expect(vals(o)).toEqual([3, 6, 9, 12]);
     expect(o['y']!.shape).toEqual([2, 2]);
   });
@@ -298,8 +299,7 @@ describe('omle.ml KNN feeding the graph', () => {
                        { name: 'task_type', s: 'regression' }, { name: 'n_neighbors', i: 1 }] },
         { name: 'd', domain: 'omle.core', op: 'Derive', inputs: [{ name: { value: 'm' } }],
           outputs: [{ name: 'z' }],
-          attributes: [{ name: 'expr', expr: { apply: { function: 'omle.functions.mul', arguments: [
-            { ref: { value: 'm' } }, { literal: { double_value: 10 } }] } } }] },
+          attributes: [{ name: 'expr', expr: 'm * 10.0' }] },
       ],
     } as unknown as OMLEModel;
     const out = new Engine(model).run({ x: { dtype: 'FLOAT64', shape: [1, 1], data: new Float64Array([4]) } } as never);
@@ -650,8 +650,8 @@ describe('constants set the precision', () => {
       const model = {
         inputs: [{ name: 'x' }], outputs: [{ name: 'y' }],
         nodes: [{ name: 'n', domain: 'omle.core', op: 'Derive',
-                  attributes: [{ name: 'expr', expr: { apply: { function: 'less_than', arguments: [
-                    { ref: { value: 'x' } }, { literal } ] } } }],
+                  attributes: [{ name: 'expr', expr: formatExpression({ apply: { function: 'less_than', arguments: [
+                    { ref: { value: 'x' } }, { literal } ] } }) }],
                   inputs: [{ name: { value: 'x' } }], outputs: [{ name: 'y' }] }],
       } as unknown as OMLEModel;
       const out = new Engine(model).run({ x: { dtype: 'FLOAT64', shape: [1], data: new Float64Array([0.1]) } } as never);

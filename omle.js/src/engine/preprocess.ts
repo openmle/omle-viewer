@@ -1,9 +1,13 @@
 // Preprocessing operator implementations for omle.feature and omle.core ops.
 
+import { exprTree } from '../expression_text.js';
 import type { Node, Attribute } from '../ir.js';
 import type { TensorData } from './ops.js';
 import { tensorToData, tensorCols, sparseToData } from './ops.js';
 import { evalExpr, unaryFunction } from './functions.js';
+import { temporalKind } from './datetime.js';
+import { RowErrorSignal } from './row_errors.js';
+import { COMBINING_CLASS, SPACE_CLASS } from './unicode_classes.js';
 import { npInterp, ppnd16 } from './special.js';
 import type { ResolvedModel } from '../resolve.js';
 
@@ -165,7 +169,11 @@ export function executeRegexTokenizer(
   // A (?u) word-run pattern, scikit-learn's (?u)\b\w\w+\b among them: its
   // tokens are the maximal runs of Unicode word characters (Python's \w: the
   // alphanumeric code points and '_') of at least k code points.
-  const wordRun = gaps ? 0 : wordRunMinLength(pattern);
+  // A token is the match, or with group = k its capturing group k (omle.text 0.3).
+  const group = attrs.find(a => a.name === 'group')?.i ?? 0;
+  if (group < 0 || (group > 0 && gaps))
+    throw new Error('omle.text/RegexTokenizer: group must be >= 0, and 0 when gaps = true');
+  const wordRun = gaps ? 0 : wordRunMinLength(pattern, group);
   // Otherwise (?u) is dropped and the classes are ASCII, as RE2 and Java have
   // them; the 'u' flag keeps a code point whole where the pattern allows it.
   if (pattern.startsWith('(?u)')) pattern = pattern.slice(4);
@@ -177,7 +185,9 @@ export function executeRegexTokenizer(
   const tokenized = strings.map(s => {
     if (s === null || s === undefined) return [];  // a null gives no tokens
     const text = lowercase ? s.toLowerCase() : s;
-    const toks = gaps ? text.split(re) : (text.match(re) ?? []);
+    const toks = gaps ? text.split(re)
+      : group && !wordRun ? Array.from(text.matchAll(re), m => m[group] ?? '')
+      : (text.match(re) ?? []);
     return toks.filter(t => codePoints(t) >= Math.max(minLen, wordRun));
   });
 
@@ -199,8 +209,10 @@ export function executeRegexTokenizer(
 
 // k when pattern is a Unicode word-run pattern: (?u), an optional \b, k >= 1
 // copies of \w with a + on the last, an optional \b; else 0.
-function wordRunMinLength(pattern: string): number {
-  const m = /^\(\?u\)(?:\\b)?((?:\\w)+)\+(?:\\b)?$/.exec(pattern);
+function wordRunMinLength(pattern: string, group = 0): number {
+  // With group 1, one capturing group around the whole run: its text is the match.
+  const m = group === 0 ? /^\(\?u\)(?:\\b)?((?:\\w)+)\+(?:\\b)?$/.exec(pattern)
+    : group === 1 ? /^\(\?u\)(?:\\b)?\(((?:\\w)+)\+\)(?:\\b)?$/.exec(pattern) : null;
   return m ? m[1]!.length / 2 : 0;
 }
 
@@ -264,6 +276,84 @@ export function executeNGram(
   });
   publishStringRows(node, tokenized, N, namespace);
 }
+
+/** StripAccents (omle.text 0.3): a text's NFKD decomposition without its
+ *  combining marks (mode "unicode") or without every code point above U+007F
+ *  ("ascii"), as scikit-learn's strip_accents. */
+export function executeStripAccents(
+  node: Node,
+  inputNames: string[],
+  namespace: Map<string, TensorData>,
+): void {
+  const td = namespace.get(inputNames[0]!);
+  if (!td) return;
+  const mode = (node.attributes ?? []).find(a => a.name === 'mode')?.s ?? 'unicode';
+  if (mode !== 'unicode' && mode !== 'ascii') throw new Error("omle.text/StripAccents: mode must be 'unicode' or 'ascii'");
+  const strip = (s: string) => {
+    let out = '';
+    for (const c of s.normalize('NFKD'))
+      if (mode === 'ascii' ? c.codePointAt(0)! < 0x80 : !IS_COMBINING.test(c)) out += c;
+    return out;
+  };
+  const data = Array.from(td.data as ArrayLike<unknown>, v => (typeof v === 'string' ? strip(v) : null));
+  const out = (node.outputs ?? [])[0];
+  if (out) namespace.set(out.name, { dtype: 'STRING', shape: td.shape, data });
+}
+
+const IS_COMBINING = new RegExp(`^[${COMBINING_CLASS}]$`, 'u');
+
+/** CharNGram (omle.text 0.3): a text's character n-grams, as scikit-learn's
+ *  analyzer="char" (within_words false) and "char_wb" make them. Whitespace
+ *  is Python's str.isspace; each run of two or more is first one space. */
+export function executeCharNGram(
+  node: Node,
+  inputNames: string[],
+  namespace: Map<string, TensorData>,
+  N: number,
+): void {
+  const td = namespace.get(inputNames[0]!);
+  if (!td) return;
+  const attr = (name: string) => (node.attributes ?? []).find(a => a.name === name);
+  const nMin = Math.max(1, attr('n_min')?.i ?? 1);
+  const nMax = attr('n_max')?.i ?? nMin;
+  const withinWords = attr('within_words')?.b ?? false;
+  const rows: string[][] = [];
+  for (let r = 0; r < N; r++) {
+    const text = (td.data as ArrayLike<unknown>)[r];
+    const grams: string[] = [];
+    rows.push(grams);
+    if (typeof text !== 'string') continue;
+    const raw = Array.from(text);
+    const t: string[] = [];
+    for (let i = 0; i < raw.length;) {
+      let j = i;
+      while (j < raw.length && IS_SPACE.test(raw[j]!)) j++;
+      if (j - i >= 2) { t.push(' '); i = j; } else t.push(raw[i++]!);
+    }
+    if (!withinWords) {
+      for (let n = nMin; n <= nMax; n++)
+        for (let i = 0; i + n <= t.length; i++) grams.push(t.slice(i, i + n).join(''));
+      continue;
+    }
+    for (let i = 0; i < t.length;) {
+      while (i < t.length && IS_SPACE.test(t[i]!)) i++;
+      if (i >= t.length) break;
+      let j = i;
+      while (j < t.length && !IS_SPACE.test(t[j]!)) j++;
+      const w = [' ', ...t.slice(i, j), ' '];
+      for (let n = nMin; n <= nMax; n++) {
+        let off = 0;
+        grams.push(w.slice(off, off + n).join(''));
+        while (off + n < w.length) { off++; grams.push(w.slice(off, off + n).join('')); }
+        if (off === 0) break;           // a short word is counted once
+      }
+      i = j;
+    }
+  }
+  publishStringRows(node, rows, N, namespace);
+}
+
+const IS_SPACE = new RegExp(`^[${SPACE_CLASS}]$`, 'u');
 
 export function executeStopWordsRemover(
   node: Node,
@@ -530,6 +620,26 @@ export function executeConcat(
   publishMatrix(node, data, N, cols, namespace);
 }
 
+/** An expression's value on a row, or null where the row is in error (the
+ *  error recorded). */
+function rowValue(expr: Parameters<typeof evalExpr>[0], row: number, ns: Map<string, TensorData>,
+                  errors: Map<number, { node: string; reason: string }>): number | string | null {
+  try {
+    return evalExpr(expr, row, ns);
+  } catch (e) {
+    if (!(e instanceof RowErrorSignal)) throw e;
+    if (!errors.has(row)) errors.set(row, e.info);
+    return null;
+  }
+}
+
+function attachRowErrors(node: Node, ns: Map<string, TensorData>,
+                         errors: Map<number, { node: string; reason: string }>): void {
+  const out = (node.outputs ?? [])[0];
+  const td = out && ns.get(out.name);
+  if (td && errors.size) ns.set(out.name, { ...td, rowErrors: errors });
+}
+
 export function executeDerive(
   node: Node,
   inputNames: string[],
@@ -537,9 +647,11 @@ export function executeDerive(
   N: number,
 ): void {
   const exprAttr = getAttr(node, 'expr');
-  if (!exprAttr?.expr) return;
+  const tree = exprAttr && exprTree(exprAttr);
+  if (!tree) return;
 
-  const expr = exprAttr.expr;
+  const expr = tree;
+  const errors = new Map<number, { node: string; reason: string }>();
 
   // Detect simple unary function applied to a matrix reference
   // (e.g. FunctionTransformer log applied to whole matrix X)
@@ -548,7 +660,9 @@ export function executeDerive(
     const mathFn = unaryFunction(expr.apply.function ?? '');
     if (mathFn && arg.ref) {
       const td = namespace.get(arg.ref.value ?? '');
-      if (td) {
+      // Numbers only: a string column goes the general way (is_missing of a
+      // null string is true there; here its raw null would read as a value).
+      if (td && td.dtype !== 'STRING') {
         const src = td.data as Float64Array;
         const cols = td.shape.length >= 2 ? td.shape.slice(1).reduce((a, b) => a * b, 1) : 1;
         const out = new Float64Array(src.length);
@@ -571,24 +685,34 @@ export function executeDerive(
       for (let r = 0; r < N; r++) column[r] = Number(src[r * firstCols + c]);
       const scope = new Map(namespace);
       scope.set(inputNames[0]!, { dtype: 'FLOAT64', shape: [N], data: column });
-      for (let r = 0; r < N; r++) out[r * firstCols + c] = Number(evalExpr(expr, r, scope));
+      for (let r = 0; r < N; r++) out[r * firstCols + c] = Number(rowValue(expr, r, scope, errors));
     }
     publishMatrix(node, out, N, firstCols, namespace);
+    attachRowErrors(node, namespace, errors);
     return;
   }
 
   // General case: evaluate expression per row → single-column output
-  const vals: (number | string)[] = new Array(N);
-  for (let row = 0; row < N; row++) vals[row] = evalExpr(expr, row, namespace);
+  const vals: (number | string | null)[] = new Array(N);
+  for (let row = 0; row < N; row++) vals[row] = rowValue(expr, row, namespace, errors);
 
-  if (vals.some(v => typeof v === 'string')) {
+  // A string result: one string, or a declared STRING output (a column of
+  // null strings has no string to tell it by). A null string stays null.
+  const declared = (node.outputs ?? [])[0]?.type?.dtype;
+  if (vals.some(v => typeof v === 'string') || declared === 'STRING') {
     const firstOutput = (node.outputs ?? [])[0];
-    if (firstOutput) namespace.set(firstOutput.name, { dtype: 'STRING', shape: [N], data: vals.map(v => (typeof v === 'string' ? v : '')) });
+    if (firstOutput) namespace.set(firstOutput.name, { dtype: 'STRING', shape: [N], data: vals.map((v, r) => (errors.has(r) ? null : typeof v === 'string' ? v : null)) });
+    attachRowErrors(node, namespace, errors);
     return;
   }
   const out = new Float64Array(N);
-  for (let i = 0; i < N; i++) out[i] = vals[i] as number;
+  for (let i = 0; i < N; i++) out[i] = vals[i] === null ? NaN : vals[i] as number;
   publishMatrix(node, out, N, 1, namespace);
+  attachRowErrors(node, namespace, errors);
+  // A date or timestamp result keeps its kind, for the date functions after it.
+  const kind = temporalKind(expr, namespace);
+  const result = (node.outputs ?? [])[0];
+  if (kind && result) namespace.set(result.name, { ...namespace.get(result.name)!, dtype: kind === 'D' ? 'DATE' : 'TIMESTAMP' });
 }
 
 // ── omle.feature ───────────────────────────────────────────────────────────

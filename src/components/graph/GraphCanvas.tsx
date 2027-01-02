@@ -57,7 +57,7 @@ interface GraphCanvasProps {
 export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanvasProps) {
   const { state, dispatch } = useApp();
   const isNarrow = useIsNarrow();
-  const { model, validation, selection, inferenceSteps, inferenceStepIdx, navHistory, navCursor } = state;
+  const { model, validation, selection, inferenceSteps, inferenceStepIdx, navHistory, navCursor, graphDirection: direction } = state;
 
   // Composite path is driven by the nav entry, not local state
   const currentView = navHistory[navCursor]?.view;
@@ -77,7 +77,6 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   const [resultsHidden, setResultsHidden] = useState(!maximized);
   const [analysis, setAnalysis] = useState<'profile' | FeatureChoice | null>(null);
   const [showScope, setShowScope] = useState(false);
-  const [direction, setDirection] = useState<'LR' | 'TB'>('LR');
 
   // Per-node position overrides set by manual drag
   const [nodePositions, setNodePositions] = useState<Map<string, { x: number; y: number }>>(new Map());
@@ -454,10 +453,10 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
   // ── Node interaction ────────────────────────────────────────────────────────
 
   const clearSelection = useCallback(() => {
-    if (selection && selection.kind !== 'overview') {
+    if (selection && selection.kind !== 'composite' && (selection.kind !== 'overview' || compositePath.length)) {
       dispatch({ type: 'SET_SELECTION', selection: null });
     }
-  }, [selection, dispatch]);
+  }, [selection, compositePath, dispatch]);
 
   const handleNodeClick = useCallback((node: GNode) => {
     if (justDragged.current) return;
@@ -632,7 +631,9 @@ export function GraphCanvas({ interactive, maximized, focusRequest }: GraphCanva
           label={<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="2.6">
             <path d="M4 15V9M9 15V3M14 15V6"/>
           </svg>} />
-        <ToolBtn label={direction === 'LR' ? '↕' : '↔'} title={direction === 'LR' ? 'Switch to top-down layout' : 'Switch to left-right layout'} onClick={() => setDirection(d => d === 'LR' ? 'TB' : 'LR')} />
+        <ToolBtn label={direction === 'LR' ? '↕' : '↔'}
+          title={direction === 'LR' ? 'Switch to top-down layout' : 'Switch to left-right layout'}
+          onClick={() => dispatch({ type: 'TOGGLE_GRAPH_DIRECTION' })} />
       </div>
 
       {focus && <button className="reset-focus" title={focusLabels[focus.mode] + ' · ' + displayNodes.get(focus.id)?.label}

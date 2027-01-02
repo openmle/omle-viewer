@@ -6,6 +6,7 @@ import protobufLight from 'protobufjs/light.js';
 import { fromProtoBinary } from '../../src/proto.js';
 import { protoDescriptor } from '../../src/proto_descriptor.js';
 import { Engine } from '../../src/engine/executor.js';
+import { fromJSON } from '../../src/io.js';
 
 const root = protobufLight.Root.fromJSON(protoDescriptor);
 const ModelType = root.lookupType('omle.OMLEModel');
@@ -50,5 +51,33 @@ describe('null strings', () => {
       .run({ s: { dtype: 'STRING', shape: [3], data: ['a', '', null] } } as never);
     expect(Array.from(out['code']!.data as Float64Array)).toEqual([0, 9, 1]);
     expect(Array.from(out['onehot']!.data as Float64Array)).toEqual([1, 0, 0, 0, 0, 1]);
+  });
+});
+
+describe('a null string inside an expression', () => {
+  // A null string (StringList.null_indices) stays null through a Derive, as in
+  // omle-runtime; it used to be read as ''.
+  const run = (expr: string) => {
+    const m = fromJSON({
+      metadata: { name: 'm', format_version: '0.8.0' },
+      operator_imports: [{ namespace: 'omle.core', version: '0.5' }],
+      function_imports: [{ namespace: 'omle.functions', version: '0.3' }],
+      inputs: [{ name: 's', type: { dtype: 'STRING', shape: [-1] } }], outputs: [{ name: 'o' }],
+      nodes: [{ name: 'd', domain: 'omle.core', op: 'Derive', inputs: [{ name: { value: 's' } }],
+        outputs: [{ name: 'o' }], attributes: [{ name: 'expr', expr }] }],
+    });
+    return Array.from(new Engine(m).run({ s: ['Ab', null, ''] } as never)['o']!.data as ArrayLike<unknown>);
+  };
+  test('strings', () => {
+    expect(run("concat(s, '!')")).toEqual(['Ab!', null, '!']);
+    expect(run('lower(s)')).toEqual(['ab', null, '']);
+    expect(run("coalesce(s, 'none')")).toEqual(['Ab', 'none', '']);
+    expect(run("if(s = 'Ab', 'yes', 'no')")).toEqual(['yes', null, 'no']);   // a null condition
+  });
+  test('numbers of strings', () => {
+    const [a, b, c] = run('length(s)') as number[];
+    expect([a, c]).toEqual([2, 0]);
+    expect(b).toBeNaN();
+    expect(run('is_missing(s)')).toEqual([0, 1, 0]);
   });
 });

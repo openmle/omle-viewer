@@ -91,7 +91,7 @@ CLI may have independent preferences.
 - **Zoom to selection** — select a node, input, or output and press `Z` or click ◎. Search results center the matching card automatically. Feature matches highlight the corresponding row in the input inspector. Tensors open in the inspector.
 - **Panel visibility** — use the two layout icons between search and maximize to toggle the bottom panel and right Inspector independently. A blue section marks a visible panel. The browser remembers panel visibility, sizes and the active bottom tab when local storage is available. On narrow screens, use **Bottom** and **Inspector** above the graph.
 - **Maximize canvas** — click the expand icon to temporarily hide the surrounding panels. Click again to return to your chosen layout.
-- **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in **Inspector → Model** brings it into view at the current zoom.
+- **Pan and zoom** — opening a model or composite and switching layout direction automatically fit the entire graph at up to 100% zoom. Scroll to zoom, drag the background or swipe to pan, and use **Fit to view** to restore the overview. Selecting an off-screen node in **Inspector → Pipeline** brings it into view at the current zoom.
 - **Move a node** — drag a node with the left mouse button to reposition it. Its connections follow. If a branch is focused, choose **Reset focus** first.
 - **Zoom detail** — below 30%, cards emphasize operator icons and types. At 30–70%, cards show names and types. At 70% and above, cards show full details. Hover or select a card to reveal its details at any zoom.
 - **Focus** — right-click a node or select it and click **•••** on the canvas toolbar. Choose **Upstream dependencies**, **Downstream dependencies** or **Connected pipeline** to see all paths through that node. **Reset focus** or `Esc` restores the graph. Selecting a node outside the focused paths also restores the full graph.
@@ -312,20 +312,21 @@ Click **Run** in the **Debug** tab to step through execution on the graph.
 - The canvas auto-scrolls to keep the active node visible during playback.
 
 ### Detail views (right inspector)
-The Inspector opens on the model overview. Select a graph item or a name under **Model** to inspect it. Click the Home icon or an empty part of the graph to return to the overview with your expanded sections and scroll position intact. The Inspector’s **Back** and **Forward** buttons leave a dedicated viewer and show the graph containing the selected item. The canvas toolbar navigates between views.
+The Inspector opens on the model overview. Select a graph item or a name under **Pipeline** to inspect it. Inside a composite, the Inspector shows the composite node when no child is selected. Click empty space in the graph to return to the current composite or, at the top level, the model overview. The Home icon always opens the model overview with your expanded sections and scroll position intact. The Inspector’s **Back** and **Forward** buttons leave a dedicated viewer and show the graph containing the selected item. The canvas toolbar navigates between views.
 
-- **Metadata** shows the model name when available, file size, version, format, timestamp, producer, frameworks and imported namespaces. The toolbar keeps the filename visible while you inspect another item.
-- **Model** groups inputs, targets, outputs, nodes and functions. For inputs with multiple features, select the arrow or count on the right to list all features beneath the input. Select the input name to open its details, which preview the first 10 features. Other large groups show 50 entries at a time. Choose **View JSON** in the Model heading to inspect or edit the entire loaded model. Choose **Close JSON** in the same spot to return to the previous view.
-- **Embedded data** opens by default with its groups collapsed. It lists the samples, warmup cases, verification cases and tensors stored with the model. Only populated groups appear. Select a verification case to inspect its inputs, expected outputs and tolerance. The separate **Verification** section reports runtime results.
+- **Overview** shows the model name when available, file size, version, format, timestamp, producer, frameworks and imported namespaces. The toolbar keeps the filename visible while you inspect another item.
+- **Pipeline** groups inputs, targets, outputs and nodes. Select the arrow or count on the right to expand or collapse a composite node’s children or an input’s features. Select a name to inspect that item. Input details preview the first 10 features. Large top-level groups show 50 entries at a time. Choose **View JSON** in the Pipeline heading to inspect or edit the entire loaded model. Choose **Close JSON** in the same spot to return to the previous view.
+- **Cases** lists **Verification**, **Warmup** and **Samples** stored in the model. Select a verification case to inspect its inputs, expected outputs and tolerance. The separate **Verification** section reports runtime results.
+- **Resources** lists **Functions** and **Tensors**. Select a function to inspect its signature or a tensor to inspect its values and shape. Both **Cases** and **Resources** open by default with their groups collapsed. Empty sections and groups are hidden.
 - **Verification** and **Validation** show status in their headings and expand automatically on failures. Expand a validation issue count to see every path and message.
 
 Selecting an item opens its details in the same panel.
 
 - **Node** — body type, inputs/outputs, attributes, raw JSON. In **Summary** and **Execution**, each output previews up to five field names in column order. Select **Show all** to see the full list. Column indexes start at zero.
 - **Tensor entry** — dense matrix view (table for 2-D, flat chips for 1-D/scalar), sparse CSR preview, raw JSON tab
-- **Input** — tensor type, shape and a feature list with measure levels, descriptions, value policies and domains. Selecting a feature under **Model → Inputs** highlights its row here.
+- **Input** — tensor type, shape and a feature list with measure levels, descriptions, value policies and domains. Selecting a feature under **Pipeline → Inputs** highlights its row here.
 - **Output** — tensor type, shape, role and binding. Inside a composite graph, select an output to see its **Summary** or open **Raw** for the output JSON.
-- **Function** — parameters, result type, body expression
+- **Function** — name, parameter count and result type
 - **Verification** — select a case in the overview to inspect its tolerance, input tensors, and expected output tensors. Select a tensor name to see its values.
 
 ### Verification
@@ -381,14 +382,14 @@ npm run preview   # serve the production build locally
 
 ## Usage
 
-1. **Load a model** — drop a `.json` or `.omle` file onto the welcome page, choose **Open file**, **Paste JSON** or **Load from URL**, or select a row under **Example models**.
+1. **Load a model** — drop a `.json` or `.omle` file onto the welcome page, choose **Open file**, **Paste JSON** or **Load from URL**, or select a row under **Models Catalog**.
 2. **Explore the graph** — pan with drag, zoom with scroll. Click a node to inspect it in the right panel.
 3. **Trace lineage** — click a node; its upstream and downstream subgraph highlights automatically.
 4. **Enter a composite** — click **View** on a composite node to drill into its nested graph. Use the breadcrumb to navigate back.
 5. **Run inference** — open **Inference** and edit a number or choose a category. Predictions update automatically without changing the graph. When a model provides no category list, string fields accept free text. For a variable-length basket, enter comma-separated items.
 6. **Step through execution** — choose **Open in Debug** to copy the current values into the JSON editor, then click **Run**. Use the playback bar to inspect each node's inputs and outputs.
 
-### Example models
+### Models Catalog
 
 Choose a task, then select a dataset, model and framework in the list.
 Opening a row downloads that example from [omle-models](https://github.com/openmle/omle-models/tree/main/models).

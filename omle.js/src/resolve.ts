@@ -3,6 +3,7 @@
 // Builds lookup structures and expands NameRange patterns so the engine and
 // inspector never have to deal with indirection or inline expansion logic.
 
+import { carryExpressions, exprTree, readExpressions } from './expression_text.js';
 import type {
   OMLEModel, TensorEntry, TensorRef, Tensor, SparseTensor, TensorValue,
   NameRange, Feature, NodeInput, Node, NameRef, Expression, Predicate, InputSpec,
@@ -37,6 +38,7 @@ export interface FieldExtraction {
 // ── Main entry point ──────────────────────────────────────────────────────────
 
 export function resolve(model: OMLEModel): ResolvedModel {
+  readExpressions(model);                          // a model built in code, not read
   const tensorIndex = buildTensorIndex(model);
   const schemaNames = buildSchemaNames(model);
   const fieldExtractions = new Map<Node, FieldExtraction[]>();
@@ -116,7 +118,7 @@ function hasFieldRef(node: Node): boolean {
     ref(p.simple_set?.column);
     for (const c of p.compound?.predicates ?? []) pred(c);
   };
-  for (const a of node.attributes ?? []) { expr(a.expr); pred(a.predicate); }
+  for (const a of node.attributes ?? []) { expr(exprTree(a)); pred(a.predicate); }
   for (const t of [...(node.tree ? [node.tree] : []), ...(node.tree_ensemble?.trees ?? [])])
     for (const cp of t.complex_predicates ?? []) pred(cp.predicate);
   if (node.op === 'TakeSlots' && (node.attributes ?? []).some(a => a.name === 'names')) return true;
@@ -163,6 +165,7 @@ function resolveFieldRefs(nodes: Node[], scope: Map<string, ValueColumns>,
     let node = original;
     if (hasFieldRef(original)) {
       node = structuredClone(original);
+      carryExpressions(original, node);
       const extracts: FieldExtraction[] = [];
       const use = (r?: NameRef) => {
         if (!r?.field) return;
@@ -206,7 +209,7 @@ function resolveFieldRefs(nodes: Node[], scope: Map<string, ValueColumns>,
           use(p.simple_set?.column);
           for (const c of p.compound?.predicates ?? []) pred(c);
         };
-        for (const a of node.attributes ?? []) { expr(a.expr); pred(a.predicate); }
+        for (const a of node.attributes ?? []) { expr(exprTree(a)); pred(a.predicate); }
         for (const t of [...(node.tree ? [node.tree] : []), ...(node.tree_ensemble?.trees ?? [])])
           for (const cp of t.complex_predicates ?? []) pred(cp.predicate);
         if (node.op === 'TakeSlots' && (!node.domain || node.domain === 'omle.core')) {

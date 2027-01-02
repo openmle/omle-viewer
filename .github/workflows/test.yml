@@ -1,21 +1,29 @@
 name: Tests
 
 on:
+  # Pushes to main and the release branches, and pull requests into them: a
+  # pull request is tested once, by its pull_request run (its branch's pushes
+  # do not match), on the result of merging it, which "Require branches to be
+  # up to date before merging" makes what main gets.
   push:
-    branches: ["**"]
+    branches: [main, "rel-*"]
   pull_request:
-    branches: ["**"]
-  # A pull request from a branch of this repository is already tested by the
-  # push to that branch, and with "Require branches to be up to date before
-  # merging" that push holds what will be merged. So every job runs on a
-  # pull_request event only for a fork, whose pushes are not tested here.
+    branches: [main, "rel-*"]
+  # Any other branch on demand (Actions -> Tests -> Run workflow).
+  workflow_dispatch:
+
+# A newer push to a pull request cancels its run in progress, which tests a
+# commit nobody will merge. Runs on main and the release branches queue instead,
+# so every commit there keeps its result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Runs .pre-commit-config.yaml, the same file the local git hook runs, so the
   # two cannot drift. --all-files because a locally installed hook only ever
   # sees staged files, and nothing guarantees a contributor installed it at all.
   lint:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -48,7 +56,6 @@ jobs:
       - run: pre-commit run --all-files --show-diff-on-failure
 
   frontend:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -63,7 +70,6 @@ jobs:
       - run: npm run build:singlefile
 
   python:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -88,7 +94,6 @@ jobs:
   # checks are its own, with its own ESLint config and tsconfigs. Node 20 is the
   # oldest Node it supports; the viewer's jobs use 24.
   omle-js:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -121,7 +126,6 @@ jobs:
   # change that has not merged yet is not tested here; run the same two
   # commands locally against your checkouts (see omle.js/tools/verify_engine.ts).
   cross-check:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2

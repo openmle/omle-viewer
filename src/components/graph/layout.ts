@@ -5,6 +5,7 @@ import type {
   OMLEModel, Node, TensorType, MeasureLevel, OutputRole,
   NameRange,
 } from '@openmle/omle';
+import { formatDtype } from '../shared/tensorValue.ts';
 import { isAssociationRules } from '../../associationRules.ts';
 import { inputFeatureRows, modelFeatures, type InputFeatureRow } from '../../modelFeatures.ts';
 import type { ValidationResult } from '@openmle/omle';
@@ -590,7 +591,7 @@ export function getIcon(node: Node): string {
 
 export function typeLabel(type?: Partial<TensorType>): string {
   if (!type) return '';
-  const dtype = type.dtype?.replace('DATA_TYPE_UNSPECIFIED', '').replace('FLOAT', 'F').replace('INT', 'I').replace('UINT', 'U') ?? '';
+  const dtype = formatDtype(type.dtype);
   const shape = (type.shape ?? []).map(d => d <= 0 ? 'N' : String(d)).join('×');
   return shape ? `${dtype}[${shape}]` : dtype;
 }

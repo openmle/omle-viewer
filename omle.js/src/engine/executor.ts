@@ -4,13 +4,15 @@
 // Supports: Tree, TreeEnsemble, Linear, NeuralNetwork, NaiveBayes, Clustering, SVM,
 //           and CompositeNode (via recursive execution).
 
+import { bodyTree } from '../expression_text.js';
+import { withUserFunctions, type UserFunction } from './functions.js';
 import type { OMLEModel, Node, Tensor, VerificationCase, TensorRef, NodeOutput } from '../ir.js';
 import { scalarToNumber } from '../ir.js';
 import type { FieldExtraction, ResolvedModel } from '../resolve.js';
 import { resolve, expandNodeInputs, resolveTensorValue } from '../resolve.js';
 import type { TensorData } from './ops.js';
 import { tensorToData, tensorCols, sparseToData } from './ops.js';
-import { executeTree, executeTreeEnsemble } from './tree.js';
+import { executeTree, executeTreeEnsemble, leafNumbers } from './tree.js';
 import { executeLinear } from './linear.js';
 import { executeNeuralNetwork } from './nn.js';
 import { executeNaiveBayes } from './naive_bayes.js';
@@ -18,6 +20,9 @@ import { executeClustering } from './clustering.js';
 import { executeSVM } from './svm.js';
 import { executeAnomalyDetection } from './anomaly.js';
 import { computeExplain } from './explain.js';
+import { temporalInput } from './datetime.js';
+import { encoderRowErrors, nullRow, RowError } from './row_errors.js';
+import type { RowErrorReport, RowErrors } from './row_errors.js';
 import type { ModelExplain } from './explain.js';
 import {
   executeTakeSlots, executeConcat, executeDerive,
@@ -28,7 +33,7 @@ import {
   executeQuantileTransformer, executeSplineTransformer,
   executeTruncatedSVD, executePCA, executeImputer, executeWeightedSum, executeNormContinuous,
   executeTokenizer, executeRegexTokenizer,
-  executeNGram, executeStopWordsRemover, executeCountVectorizer,
+  executeNGram, executeCharNGram, executeStripAccents, executeStopWordsRemover, executeCountVectorizer,
   executeHashingVectorizer, executeTfIdfTransformer, executeWord2Vec,
   getMatrixCells, matchCategory,
 } from './preprocess.js';
@@ -111,21 +116,36 @@ export class Engine {
   }
 
   run(inputs: InferenceInput): InferenceOutput {
+    const outputs = this.runUnchecked(inputs);
+    // A row error at an output (the spec's row errors): the call fails,
+    // naming the first row in error.
+    const errors = outputRowErrors(outputs);
+    if (errors.length) throw new RowError(errors[0]!);
+    return outputs;
+  }
+
+  /**
+   * run(), but a row whose input the model refuses (the spec's row errors)
+   * does not fail the call: its outputs are null for the row (NaN, or a null
+   * string), and the errors are reported, in row order.
+   */
+  runRows(inputs: InferenceInput): { outputs: InferenceOutput; errors: RowErrorReport[] } {
+    const outputs = this.runUnchecked(inputs);
+    const errors = outputRowErrors(outputs);
+    for (const { row, output } of errors) outputs[output] = nullRow(outputs[output]!, row);
+    return { outputs, errors };
+  }
+
+  private runUnchecked(inputs: InferenceInput): InferenceOutput {
     const { resolved } = this;
     const model = resolved.model;
-
     // Normalize all inputs to TensorData so downstream code always sees .shape/.data
     const namespace = new Map<string, TensorData>();
-    for (const [name, val] of Object.entries(inputs)) {
-      namespace.set(name, normalizeInput(val));
-    }
-
+    for (const [name, val] of Object.entries(inputs)) namespace.set(name, normalizeInput(val));
+    tagTemporalInputs(model, inputs, namespace);
     const N = inferBatchSize(namespace);
     applyInputFeatures(model, namespace, N);
-
-    // Use topologically sorted order computed during resolve()
     executeNodes(resolved.executionOrder, namespace, N, resolved);
-
     const outputs: InferenceOutput = {};
     for (const outSpec of model.outputs ?? []) {
       const td = namespace.get(outSpec.name);
@@ -195,6 +215,7 @@ export class Engine {
     for (const [name, val] of Object.entries(inputs)) {
       namespace.set(name, normalizeInput(val));
     }
+    tagTemporalInputs(model, inputs, namespace);
     const N = inferBatchSize(namespace);
     applyInputFeatures(model, namespace, N);
     // The top-level array is one entry per top-level node, exactly as before;
@@ -250,6 +271,17 @@ export function compareTensors(
 }
 
 // ── Input normalization ───────────────────────────────────────────────────────
+
+/** A DATE or TIMESTAMP input's values as days or milliseconds (from Date
+ *  objects), its dtype kept for the date functions. */
+function tagTemporalInputs(model: OMLEModel, inputs: InferenceInput, namespace: Map<string, TensorData>): void {
+  for (const spec of model.inputs ?? []) {
+    const dtype = spec.type?.dtype;
+    const td = namespace.get(spec.name);
+    if (!td || (dtype !== 'DATE' && dtype !== 'TIMESTAMP')) continue;
+    namespace.set(spec.name, temporalInput(td, (inputs as Record<string, unknown>)[spec.name], dtype === 'DATE' ? 'D' : 'T'));
+  }
+}
 
 function normalizeInput(val: unknown): TensorData {
   if (val === null || val === undefined) {
@@ -325,9 +357,33 @@ function executeNodes(
   for (const node of nodes) {
     for (const f of resolved.fieldExtractions?.get(node) ?? [])
       namespace.set(f.name, fieldColumn(namespace.get(f.value), f, node));
+    const inputNames = expandNodeInputs(node.inputs ?? []);
+    // The rows its inputs are in error for (nothing consumes a row error).
+    const inherited: RowErrors = new Map();
+    for (const name of inputNames)
+      for (const [r, info] of namespace.get(name)?.rowErrors ?? [])
+        if (!inherited.has(r)) inherited.set(r, info);
     if (record) record.steps.push(snapshotNode(node, namespace, N, resolved, record.limit));
     else executeNode(node, namespace, N, resolved);
+    const raised = encoderRowErrors(node, inputNames, namespace, resolved);
+    for (const out of node.outputs ?? []) {
+      const td = namespace.get(out.name);
+      if (!td || (!inherited.size && !raised.size && !td.rowErrors?.size)) continue;
+      const merged: RowErrors = new Map();
+      for (const [r, info] of td.rowErrors ?? []) merged.set(r, info.node ? info : { ...info, node: node.name ?? '' });
+      for (const [r, info] of raised) if (!merged.has(r)) merged.set(r, { ...info, node: node.name ?? '' });
+      for (const [r, info] of inherited) merged.set(r, info);     // upstream came first
+      namespace.set(out.name, { ...td, rowErrors: merged });
+    }
   }
+}
+
+/** The outputs' row errors, in row order. */
+function outputRowErrors(outputs: InferenceOutput): RowErrorReport[] {
+  const out: RowErrorReport[] = [];
+  for (const [name, td] of Object.entries(outputs))
+    for (const [row, info] of td.rowErrors ?? []) out.push({ row, output: name, node: info.node, reason: info.reason });
+  return out.sort((a, b) => a.row - b.row || a.output.localeCompare(b.output));
 }
 
 /** One column of a value, keeping its dtype, for a field reference. */
@@ -481,12 +537,53 @@ function executeNode(
   }
 }
 
+// The model's own functions (DefineFunction), their bodies parsed: built once
+// per resolved model.
+const userFunctionCache = new WeakMap<ResolvedModel, ReadonlyMap<string, UserFunction>>();
+function userFunctionsOf(resolved: ResolvedModel): ReadonlyMap<string, UserFunction> | undefined {
+  const fns = resolved.model.functions ?? [];
+  if (fns.length === 0) return undefined;
+  let map = userFunctionCache.get(resolved);
+  if (!map) {
+    const m = new Map<string, UserFunction>();
+    for (const fn of fns) {
+      const body = bodyTree(fn);
+      if (fn.name && body) m.set(fn.name, { params: (fn.parameters ?? []).map(p => p.name ?? ''), body });
+    }
+    map = m;
+    userFunctionCache.set(resolved, map);
+  }
+  return map;
+}
+
 function executeNodeAt(
   node: Node,
   namespace: Map<string, TensorData>,
   N: number,
   resolved: ResolvedModel,
 ) {
+  // A tree's leaf output (omle.ml 0.5): an output after the first with role
+  // TRANSFORMED_VALUE. It is written here; the node then runs without it.
+  const leafOut = (node.tree || node.tree_ensemble)
+    ? (node.outputs ?? []).slice(1).find(o => o.role === 'TRANSFORMED_VALUE') : undefined;
+  if (leafOut) {
+    const inputNames = expandNodeInputs(node.inputs ?? []);
+    const { flatInputs, numSlots } = buildFlatSlotSpace(inputNames, namespace, N);
+    const trees = node.tree ? [node.tree] : node.tree_ensemble?.trees ?? [];
+    const data = new Float64Array(N * trees.length);
+    trees.forEach((tree, t) => {
+      const reached = new Int32Array(N).fill(-1);
+      executeTree(tree, flatInputs, numSlots, N, resolved, reached);
+      const number = leafNumbers(tree);
+      for (let r = 0; r < N; r++) {
+        const leaf = reached[r]!;
+        data[r * trees.length + t] = leaf >= 0 && number[leaf]! >= 0 ? number[leaf]! : NaN;
+      }
+    });
+    namespace.set(leafOut.name, { dtype: 'FLOAT64', shape: node.tree ? [N] : [N, trees.length], data });
+    executeNodeAt({ ...node, outputs: (node.outputs ?? []).filter(o => o !== leafOut) }, namespace, N, resolved);
+    return;
+  }
 
   // Build flat slot space from node inputs
   const inputNames = expandNodeInputs(node.inputs ?? []);
@@ -592,7 +689,7 @@ function executeNodeAt(
     executeConcat(node, inputNames, namespace, N);
     return;
   } else if (node.op === 'Derive') {
-    executeDerive(node, inputNames, namespace, N);
+    withUserFunctions(userFunctionsOf(resolved), () => executeDerive(node, inputNames, namespace, N));
     return;
   } else if (node.op === 'Binarizer') {
     executeBinarizer(node, inputNames, namespace, N, resolved);
@@ -650,6 +747,12 @@ function executeNodeAt(
     return;
   } else if (node.op === 'NGram') {
     executeNGram(node, inputNames, namespace, N);
+    return;
+  } else if (node.op === 'StripAccents') {
+    executeStripAccents(node, inputNames, namespace);
+    return;
+  } else if (node.op === 'CharNGram') {
+    executeCharNGram(node, inputNames, namespace, N);
     return;
   } else if (node.op === 'StopWordsRemover') {
     executeStopWordsRemover(node, inputNames, namespace, N, resolved);
@@ -1261,7 +1364,7 @@ function executeKNN(
   const outlierTd   = attrTd('outlier_label');
   const emptyPolicy = attr('empty_neighbor_policy')?.s ?? 'error';
   const defaultTd   = attrTd('default_target');
-  if (!['euclidean', 'manhattan', 'minkowski', 'chebyshev', 'cosine'].includes(metric))
+  if (!['euclidean', 'manhattan', 'minkowski', 'chebyshev', 'cosine', 'haversine'].includes(metric))
     throw new Error(`KNN: metric '${metric}' is not supported`);
   if (weights !== 'uniform' && weights !== 'distance')
     throw new Error('KNN: weights must be uniform or distance');
@@ -1285,8 +1388,17 @@ function executeKNN(
   if (!queryTd) return;
   const queryX = queryTd.data as Float64Array;
 
+  if (metric === 'haversine' && nFeat !== 2)
+    throw new Error("omle.ml/KNN: metric 'haversine' needs 2 features, [latitude, longitude] in radians");
   function distance(ai: number, bi: number): number {
     const q = ai * nFeat, t = bi * nFeat;
+    if (metric === 'haversine') {
+      // The great-circle distance on the unit sphere, as scikit-learn's
+      // DistanceMetric computes it (omle.ml 0.5).
+      const s0 = Math.sin(0.5 * (queryX[q]! - trainX[t]!));
+      const s1 = Math.sin(0.5 * (queryX[q + 1]! - trainX[t + 1]!));
+      return 2 * Math.asin(Math.sqrt(s0 * s0 + Math.cos(queryX[q]!) * Math.cos(trainX[t]!) * s1 * s1));
+    }
     if (metric === 'chebyshev') {
       let m = 0;
       for (let f = 0; f < nFeat; f++) m = Math.max(m, Math.abs(queryX[q + f] - trainX[t + f]));

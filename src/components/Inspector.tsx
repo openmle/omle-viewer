@@ -96,7 +96,7 @@ function SelectedItem() {
 
   // These views manage their own layout (flex column, height 100%),
   // so render them as direct flex children of root.
-  if (selection?.kind === 'node') {
+  if (selection?.kind === 'node' || selection?.kind === 'composite') {
     const node = findNodeAtPath(model.nodes ?? [], selection.compositePath ?? [], selection.id);
     return (
       <div style={styles.root}>
@@ -114,7 +114,7 @@ function SelectedItem() {
       const spec = { name: port?.external ?? selection.id, type: port?.type };
       return (
         <div style={styles.root}>
-          <InputOutputView spec={spec} kind="input" internalName={selection.id} />
+          <InputOutputView key={JSON.stringify(selection)} spec={spec} kind="input" internalName={selection.id} />
         </div>
       );
     }
@@ -126,7 +126,7 @@ function SelectedItem() {
     return (
       <div style={styles.root}>
         {inp
-          ? <InputOutputView key={inp.name} spec={inp} kind="input" features={features} selectedFeature={selectedFeature} />
+          ? <InputOutputView key={JSON.stringify(selection)} spec={inp} kind="input" features={features} selectedFeature={selectedFeature} />
           : <div style={styles.content}><div style={styles.notFound}>Input not found</div></div>
         }
       </div>
@@ -144,7 +144,7 @@ function SelectedItem() {
       return (
         <div style={styles.root}>
           {out
-            ? <InputOutputView key={JSON.stringify([...cp, selection.id])} spec={out} kind="output" internalName={selection.id} />
+            ? <InputOutputView key={JSON.stringify(selection)} spec={out} kind="output" internalName={selection.id} />
             : <div style={styles.content}><div style={styles.notFound}>Output not found</div></div>
           }
         </div>
@@ -154,7 +154,7 @@ function SelectedItem() {
     return (
       <div style={styles.root}>
         {out
-          ? <InputOutputView spec={out} kind="output" />
+          ? <InputOutputView key={JSON.stringify(selection)} spec={out} kind="output" />
           : <div style={styles.content}><div style={styles.notFound}>Output not found</div></div>
         }
       </div>

@@ -10,12 +10,33 @@ import type { ColumnResolver } from './predicates.js';
 
 // ── Tree execution ────────────────────────────────────────────────────────────
 
+/** A tree's leaves numbered from 0 in preorder from the root (node 0), each
+ *  branch's children in the order children_index lists them (omle.ml 0.5's
+ *  leaf output); -1 for any other node. */
+export function leafNumbers(tree: Tree): Int32Array {
+  const n = tree.num_nodes ?? tree.node_kind?.length ?? 0;
+  const number = new Int32Array(n).fill(-1);
+  const stack = [0];
+  let next = 0;
+  const seen = new Uint8Array(n);
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node < 0 || node >= n || seen[node]) continue;
+    seen[node] = 1;
+    if ((tree.node_kind?.[node] ?? 'LEAF') === 'LEAF') { number[node] = next++; continue; }
+    const off = tree.children_offset?.[node] ?? 0, cnt = tree.children_count?.[node] ?? 0;
+    for (let k = cnt - 1; k >= 0; k--) stack.push(tree.children_index?.[off + k] ?? -1);
+  }
+  return number;
+}
+
 export function executeTree(
   tree: Tree,
   flatInputs: Float64Array,  // shape [N * numSlots]
   numSlots: number,
   N: number,
   resolved?: ResolvedModel,
+  reached?: Int32Array,      // when given, the leaf node each row ends at
 ): Float64Array {
   const tensorIndex = resolved?.tensorIndex ?? new Map();
   const leafVecSize = tree.leaf_width ?? 0;
@@ -60,6 +81,7 @@ export function executeTree(
         } else {
           out[row] = leafValues?.[nodeIdx] ?? 0;
         }
+        if (reached) reached[row] = nodeIdx;
         break;
       }
 

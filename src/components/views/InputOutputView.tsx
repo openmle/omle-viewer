@@ -3,6 +3,7 @@ import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { scalarValue, type InputSpec, type OutputSpec, type Feature } from '@openmle/omle';
 import { JsonView } from '../shared/JsonView.tsx';
 import { InspectorTabs } from '../shared/InspectorTabs.tsx';
+import { formatDtype } from '../shared/tensorValue.ts';
 import { OutputFields } from '../shared/OutputFields.tsx';
 import { FEATURE_PREVIEW_SIZE, type InputFeatureRow } from '../../modelFeatures.ts';
 import type { Selection } from '../../state.ts';
@@ -18,7 +19,6 @@ export function InputOutputView({
 }) {
   const role = 'role' in spec ? spec.role : undefined;
   const type = spec.type;
-  const compositeOutput = kind === 'output' && internalName !== undefined;
   const [tab, setTab] = useState<'summary' | 'raw'>('summary');
   const featureListId = useId();
   const selectedIndex = selectedFeature ? features.findIndex(({ name, globalIndex }) =>
@@ -56,9 +56,8 @@ export function InputOutputView({
         {role && role !== 'OUTPUT_ROLE_UNSPECIFIED' && <span style={styles.role}>{role}</span>}
       </div>
 
-      {compositeOutput && <InspectorTabs tabs={['summary', 'raw']} active={tab} onChange={setTab} />}
-      <div ref={content} hidden={compositeOutput && tab === 'raw'}
-        style={compositeOutput ? styles.tabContent : styles.content}>
+      <InspectorTabs tabs={['summary', 'raw']} active={tab} onChange={setTab} />
+      <div ref={content} hidden={tab === 'raw'} style={styles.tabContent}>
         {spec.description && <p style={styles.desc}>{spec.description}</p>}
 
         {internalName && internalName !== spec.name && (
@@ -72,7 +71,7 @@ export function InputOutputView({
 
         <Section label="Tensor type">
           <PropGrid>
-            <Prop k="dtype" v={type?.dtype ?? '—'} />
+            <Prop k="dtype" v={formatDtype(type?.dtype) || '—'} />
             <Prop k="shape" v={type?.shape ? `[${type.shape.map(d => d <= 0 ? 'N' : d).join(', ')}]` : '—'} />
           </PropGrid>
           {'field_names' in spec && <OutputFields key={spec.name} output={spec.name} names={spec.field_names} />}
@@ -122,10 +121,10 @@ export function InputOutputView({
                       {features.length > 1 && <span style={styles.featureIndex}>{i}</span>}
                       <span style={styles.featureName}>{name}</span>
                       {(level || count > 0) && (
-                        <span style={styles.featureChip}>
-                          {level}
-                          {count > 0 && <span title={count === 1 ? '1 category' : `${count} categories`}>
-                            {level ? ` (${count})` : count}
+                        <span style={styles.featureBadges}>
+                          {level && <span style={styles.featureChip}>{level}</span>}
+                          {count > 0 && <span style={styles.featureChip} title={count === 1 ? '1 category' : `${count} categories`}>
+                            {count}
                           </span>}
                         </span>
                       )}
@@ -137,16 +136,10 @@ export function InputOutputView({
             </ol>
           </Section>
         )}
-
-        {!compositeOutput && (
-          <Section label="Raw">
-            <JsonView value={spec} defaultDepth={longList ? 1 : 2} />
-          </Section>
-        )}
       </div>
-      {compositeOutput && tab === 'raw' && (
+      {tab === 'raw' && (
         <div style={styles.tabContent}>
-          <JsonView value={spec} />
+          <JsonView value={spec} defaultDepth={longList ? 1 : 2} />
         </div>
       )}
     </div>
@@ -229,7 +222,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: FONT.caption, background: 'var(--t-chip)', border: '1px solid var(--t-frame)',
     borderRadius: 10, padding: '2px 8px', color: 'var(--t-accent)',
   },
-  content: { flex: 1, overflowY: 'auto', padding: '16px 20px' },
   tabContent: { flex: 1, overflowY: 'auto', padding: 16, borderTop: '1px solid var(--t-border)' },
   desc: { color: 'var(--t-text3)', fontSize: 13, lineHeight: 1.6, marginBottom: 16 },
   card: { background: 'var(--t-surface)', border: '1px solid var(--t-frame)', borderRadius: 8, padding: '12px 14px', marginBottom: 12 },
@@ -255,8 +247,9 @@ const styles: Record<string, React.CSSProperties> = {
   featureHeader: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   featureIndex: { fontFamily: 'monospace', fontSize: FONT.caption, color: 'var(--t-muted)' },
   featureName: { fontFamily: 'monospace', fontSize: FONT.body, color: 'var(--t-text2)' },
+  featureBadges: { display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' },
   featureChip: {
-    marginLeft: 'auto', fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8,
+    fontSize: FONT.caption, padding: '1px 5px', borderRadius: 8,
     background: 'var(--t-chip)', border: '1px solid var(--t-frame)', color: 'var(--t-accent)',
   },
   domainValues: { display: 'flex', flexWrap: 'wrap', gap: 4, maxHeight: 100, overflowY: 'auto' },

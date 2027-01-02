@@ -26,6 +26,7 @@ export interface NavEntry {
 
 export type SelectionKind =
   | 'node'
+  | 'composite'  // the open graph's owning node, with no child selected
   | 'tensor'
   | 'input'
   | 'output'
@@ -122,6 +123,7 @@ export type Action =
   | { type: 'NAV_BACK' }
   | { type: 'NAV_FORWARD' }
   | { type: 'NAV_GOTO'; cursor: number }
+  | { type: 'TOGGLE_GRAPH_DIRECTION' }
   | { type: 'SET_PANEL_VISIBLE'; panel: Panel; visible: boolean }
   | { type: 'SET_BOTTOM_TAB'; tab: BottomTab }
   | { type: 'RESIZE_INSPECTOR'; width: number }
@@ -148,6 +150,12 @@ function graphPath(view: DrillView) {
   return view.kind === 'top_graph' ? [] : view.compositePath;
 }
 
+function graphDefault(view: DrillView): Selection | null {
+  if (view.kind !== 'composite' || !view.compositePath.length) return null;
+  const path = view.compositePath;
+  return { kind: 'composite', id: path[path.length - 1], compositePath: path.slice(0, -1) };
+}
+
 function graphHistory(state: AppState, path: string[]): NavEntry[] {
   const history = [state.navHistory[0]];
   path.forEach((label, i) => history.push({
@@ -161,8 +169,11 @@ function graphHistory(state: AppState, path: string[]): NavEntry[] {
 function showSelectionGraph(state: AppState, source: 'locate' | 'history'): AppState {
   const { selection } = state;
   const current = state.navHistory[state.navCursor].view;
-  const path = source === 'locate' || (selection && ['node', 'input', 'output', 'feature'].includes(selection.kind))
-    ? selection?.compositePath ?? [] : graphPath(current);
+  // An open composite is inspected in its own graph. An explicitly selected
+  // node is inspected in the graph that contains it.
+  const graphItem = selection && ['node', 'input', 'output', 'feature'].includes(selection.kind);
+  const path = selection?.kind === 'composite' ? [...(selection.compositePath ?? []), selection.id]
+    : source === 'locate' || graphItem ? selection?.compositePath ?? [] : graphPath(current);
   const key = path.join('\0');
   const sameScope = graphPath(current).join('\0') === key;
   if (sameScope && !('nodeName' in current)) return state;
@@ -230,7 +241,8 @@ function navigate(state: AppState, navHistory: NavEntry[], navCursor: number) {
       type: 'SET_SELECTION', selection: { kind: 'node', id: parent, ...(path.length ? { compositePath: path } : {}) },
     });
   }
-  return { ...next, inferenceStepIdx: -1 };
+  const idle = { ...next, inferenceStepIdx: -1 };
+  return view.kind === 'composite' ? reducer(idle, { type: 'SET_SELECTION', selection: null }) : idle;
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -291,11 +303,16 @@ export function reducer(state: AppState, action: Action): AppState {
     }
 
     case 'SET_SELECTION': {
+      const selection = action.selection ?? graphDefault(state.navHistory[state.navCursor].view);
+      // Opening an already inspected owner should not add an identical history entry.
+      if (selection?.kind === 'composite' && state.selection?.kind === 'node' &&
+          state.selection.id === selection.id &&
+          (state.selection.compositePath ?? []).join('\0') === selection.compositePath?.join('\0')) return state;
       const history = state.selectionHistory.slice(0, state.selectionCursor + 1);
       return {
         ...state,
-        selection: action.selection,
-        selectionHistory: [...history, action.selection],
+        selection,
+        selectionHistory: [...history, selection],
         selectionCursor: history.length,
         selectionFollowsStep: false,
       };
@@ -415,6 +432,9 @@ export function reducer(state: AppState, action: Action): AppState {
       return navigate(state, state.navHistory, Math.min(state.navHistory.length - 1, state.navCursor + 1));
     case 'NAV_GOTO':
       return navigate(state, state.navHistory, Math.max(0, Math.min(state.navHistory.length - 1, action.cursor)));
+
+    case 'TOGGLE_GRAPH_DIRECTION':
+      return { ...state, graphDirection: state.graphDirection === 'LR' ? 'TB' : 'LR' };
 
     case 'SET_PANEL_VISIBLE':
       return { ...state, panels: { ...state.panels, [action.panel]: action.visible } };

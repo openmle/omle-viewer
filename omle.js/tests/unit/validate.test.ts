@@ -135,7 +135,7 @@ describe('imports', () => {
   const call = (fn: string): Node => ({
     name: 'd', domain: 'omle.core', op: 'Derive',
     inputs: [{ name: { value: 'x' } }], outputs: [{ name: 'y' }],
-    attributes: [{ name: 'expr', expr: { apply: { function: fn, arguments: [{ ref: { value: 'x' } }] } } }],
+    attributes: [{ name: 'expr', expr: `${fn}(x)` }],
   });
   const model = (nodes: Node[], extra: Partial<OMLEModel> = {}): OMLEModel => ({
     metadata,
@@ -205,27 +205,29 @@ describe('imports', () => {
     expect(errors(model([call('omle.functions.abs')]))).toEqual([
       'Function "omle.functions.abs" is in namespace "omle.functions", which is not declared in function_imports',
     ]);
-    expect(errors(model([call('abs')]))[0]).toContain('does not resolve');
+    // A bare name is resolved when its text is parsed: to omle.functions,
+    // which is then not imported (rule 2.2).
+    expect(errors(model([call('abs')]))[0]).toContain('not declared in function_imports');
   });
 
   test('a function the namespace does not define is an error', () => {
     expect(errors(model([call('omle.functions.nope')], { function_imports: fns }))).toEqual([
       'Function "omle.functions.nope" is not defined in "omle.functions"',
     ]);
-    expect(errors(model([call('nope')], { function_imports: fns }))[0]).toContain('does not resolve');
+    expect(errors(model([call('nope')], { function_imports: fns }))[0]).toContain("unknown function 'nope'");
   });
 
   test("the model's own functions and vendor functions need no import", () => {
-    const own = { name: 'twice', parameters: [{ name: 'v' }], body: { ref: { value: 'v' } } };
+    const own = { name: 'twice', parameters: [{ name: 'v' }], body: 'v' };
     expect(validate(model([call('twice')], { functions: [own] } as Partial<OMLEModel>)).valid).toBe(true);
     expect(validate(model([call('com.example.f')])).valid).toBe(true);
   });
 
   test('calls nested in arguments and in function bodies are checked', () => {
     const nested = call('abs');
-    nested.attributes![0]!.expr!.apply!.arguments = [{ apply: { function: 'omle.functions.exp', arguments: [] } }];
+    nested.attributes![0]!.expr = 'abs(omle.functions.exp())';
     expect(errors(model([nested], { function_imports: [] }))).toHaveLength(2);
-    const fn = { name: 'f', parameters: [], body: { apply: { function: 'exp', arguments: [] } } };
+    const fn = { name: 'f', parameters: [], body: 'exp()' };
     expect(validate(model([], { functions: [fn] } as Partial<OMLEModel>)).errors.map(e => e.path))
       .toEqual(['functions[0]("f").body']);
   });
@@ -255,17 +257,6 @@ describe('Linear task types (rules 16.0.1, 16.3.5-16.3.7)', () => {
     expect(ruleErrors(linear({}), '16.3.5')).toHaveLength(1);
   });
 
-  test('in a 0.6 document a Linear without a task type is a TRANSFORM, as 0.6 wrote it', () => {
-    for (const role of ['TRANSFORMED_VALUE', undefined]) {
-      const m = linear({}, [{ name: 'y', role } as NodeOutput], '0.6.2');
-      expect(validate(m).errors.filter(e => /rule 16\./.test(e.message))).toEqual([]);
-    }
-    // Checked as one.
-    expect(ruleErrors(linear({ post_transform: 'SIGMOID' }, [{ name: 'y' }], '0.6.2'), '16.3.6')).toHaveLength(1);
-    // Any other had no task-type rule in 0.6.
-    const pred = linear({}, [{ name: 'y', role: 'PREDICTION' } as NodeOutput], '0.6.2');
-    expect(validate(pred).errors.filter(e => /rule 16\./.test(e.message))).toEqual([]);
-  });
 
   test('a TRANSFORM Linear predicts nothing', () => {
     expect(ruleErrors(linear({ task_type: 'TRANSFORM' },
@@ -287,5 +278,19 @@ describe('Linear task types (rules 16.0.1, 16.3.5-16.3.7)', () => {
         tree: { task_type: 'TRANSFORM' } }] } } as unknown as Node);
     const errs = ruleErrors(m, '16.0.1');
     expect(errs.map(e => e.path)).toEqual(['nodes[1].composite.nodes[0].tree.task_type']);
+  });
+});
+
+describe("error_if's message", () => {
+  test('is a literal of no dialect, not a zone (rule 12.10 is the date functions\')', () => {
+    const m = {
+      metadata: { name: 'm', format_version: '0.8.0' },
+      operator_imports: [{ namespace: 'omle.core', version: '0.5' }],
+      function_imports: [{ namespace: 'omle.functions', version: '0.3' }],
+      inputs: [{ name: 'x', type: { dtype: 'FLOAT64', shape: [-1] } }], outputs: [{ name: 'y' }],
+      nodes: [{ name: 'd', domain: 'omle.core', op: 'Derive', inputs: [{ name: { value: 'x' } }],
+        outputs: [{ name: 'y' }], attributes: [{ name: 'expr', expr: "error_if(x > 1.0, 'too big', x)" }] }],
+    } as unknown as OMLEModel;
+    expect(validate(m).issues.filter(i => i.severity === 'error')).toEqual([]);
   });
 });

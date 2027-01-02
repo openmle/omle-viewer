@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { Expression } from '@openmle/omle';
+import { exprTree, type Expression } from '@openmle/omle';
 import { type TransformationKind, viewerTitles } from '../../modelViewer.ts';
 import {
   categoryIndex, cell, encoderGroups, expressionValue, inputLayout, mapSlots, refCell, scalerRows, traceSize,
@@ -286,7 +286,8 @@ function SlotMap({ node, kind, slots, inputGroups, step, output, row }: Trace) {
 }
 
 function Derivation({ model, node, step, output, row }: Trace) {
-  const expr = node.attributes?.find(a => a.name === 'expr')?.expr;
+  const attr = node.attributes?.find(a => a.name === 'expr');
+  const expr = attr && exprTree(attr);
   const [column, setColumn] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<Expression>>(new Set());
   if (!expr) return <p className="tx-empty">No expression available.</p>;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import './IconButton.css';
 import './CopyButton.css';
 
 interface Props {
@@ -42,10 +43,9 @@ export function CopyButton({ label, text, getText, disabled }: Props) {
   };
   const message = status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed. Check clipboard access.' : '';
   return (
-    <button type="button" className="copy-button" data-status={status}
+    <button type="button" className="icon-button copy-button" data-status={status}
       title={message || label} aria-label={label} disabled={disabled} onClick={copy}>
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-        strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
         {status === 'copied' ? <path d="M2.5 8.5 6 12l7.5-8" />
           : status === 'failed' ? <path d="M4 4l8 8M12 4l-8 8" />
           : <><rect x="5.5" y="5.5" width="9" height="9" rx="1.5" /><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2" /></>}

@@ -65,13 +65,14 @@ export function NodeCard({
   const strokeWidth = hovered ? (selected ? 2.5 : 2)
     : selected ? 'var(--t-node-selected-width, 1.5)' : 1;
   const card = { node, selected, direction, borderColor, strokeWidth };
+  const visibleDetail = selected || hovered ? 'full' : detail;
 
   return (
     <g
       data-node={node.id}
       aria-current={inferenceState === 'active' ? 'step' : undefined}
       data-heat={timing?.heat}
-      data-detail={selected || hovered ? 'full' : detail}
+      data-detail={visibleDetail}
       data-hovered={hovered || undefined}
       className={selected ? 'node-selected' : dimmed ? 'node-dimmed' : undefined}
       style={{ cursor: 'pointer' }}
@@ -90,11 +91,14 @@ export function NodeCard({
           fill="none" stroke="var(--t-current-step)" strokeWidth={12} opacity={0.2}
           vectorEffect="non-scaling-stroke" pointerEvents="none" />
       )}
-      {detail !== 'full' && !hovered && !selected
+      {visibleDetail !== 'full'
         ? <CompactCard {...card} overview={detail === 'overview'} inferenceState={inferenceState} />
         : node.kind === 'node'
           ? <ModelNodeCard {...card} inferenceState={inferenceState} onToggleCollapse={onToggleCollapse} />
           : <TerminalCard {...card} />}
+      {node.kind === 'node' && !node.collapsed && visibleDetail !== 'overview' && (
+        <OutputRows {...card} />
+      )}
       {timing && <rect x={node.x - 3} y={node.y - 3} width={node.w + 6} height={node.h + 6}
         rx={11} fill="none" stroke="var(--heat)" strokeWidth={5} pointerEvents="none" />}
       {viewer && (
@@ -259,7 +263,7 @@ function ModelNodeCard({
   node, selected, borderColor, strokeWidth, inferenceState, direction,
   onToggleCollapse,
 }: CardProps & Pick<NodeCardProps, 'inferenceState' | 'onToggleCollapse'>) {
-  const { x, y, w, h, label, bodyType, icon, outPorts, isComposite, collapsed, hasErrors, hasWarnings } = node;
+  const { x, y, w, h, label, bodyType, icon, isComposite, collapsed, hasErrors, hasWarnings } = node;
 
   return (
     <>
@@ -319,39 +323,6 @@ function ModelNodeCard({
       {hasErrors && <WarnBadge x={x + w - 10} y={y + 8} isError />}
       {!hasErrors && hasWarnings && <WarnBadge x={x + w - 10} y={y + 8} isError={false} />}
 
-      {/* Output ports */}
-      {!collapsed && direction === 'LR' && outPorts.map((port, i) => {
-        // Reserve separate space for the shape and the right-aligned name.
-        const type = typeLabel(port.type);
-        const typeChars = Math.min(type.length, 15);
-        const nameChars = Math.floor((w - 32 - typeChars * CHAR_W.type) / CHAR_W.port);
-        return (
-          <g key={i}>
-            {i % 2 === 1 && (
-              <rect x={x} y={y + DIM.NODE_HEADER_H + i * DIM.NODE_PORT_H}
-                width={w} height={DIM.NODE_PORT_H} fill="rgba(255,255,255,0.015)" />
-            )}
-            <text
-              x={x + w - 14}
-              y={y + port.py + 4}
-              textAnchor="end"
-              fill="var(--t-node-dim)"
-              fontSize={FONT.small}
-              fontFamily="monospace"
-            >{truncate(port.name, nameChars)}</text>
-            {port.type && (
-              <text x={x + 8} y={y + port.py + 4} fill={dtypeColor(port.type.dtype)} fontSize={FONT.caption} fontFamily="monospace">
-                {truncate(type, typeChars)}
-              </text>
-            )}
-            {/* Port circle on right edge */}
-            <circle cx={x + w} cy={y + port.py} r={DIM.PORT_R}
-              fill={selected ? COLOR.portCircleHover : COLOR.portCircle}
-              stroke={borderColor} strokeWidth={0.5} />
-          </g>
-        );
-      })}
-
       {/* TB: single output port at bottom center */}
       {direction === 'TB' && (
         <circle cx={x + w / 2} cy={y + h} r={DIM.PORT_R}
@@ -388,6 +359,43 @@ function ModelNodeCard({
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
+
+// Both layouts reserve a row per output. Top-down edges share the bottom connector.
+function OutputRows({ node, direction, selected, borderColor }: CardProps) {
+  const { x, y, w } = node;
+  return node.outPorts.map((port, i) => {
+    // Reserve separate space for the shape and the right-aligned name.
+    const type = typeLabel(port.type);
+    const typeChars = Math.min(type.length, 15);
+    const nameChars = Math.floor((w - 32 - typeChars * CHAR_W.type) / CHAR_W.port);
+    return (
+      <g key={i}>
+        {i % 2 === 1 && (
+          <rect x={x} y={y + DIM.NODE_HEADER_H + i * DIM.NODE_PORT_H}
+            width={w} height={DIM.NODE_PORT_H} fill="rgba(255,255,255,0.015)" />
+        )}
+        <text
+          x={x + w - 14}
+          y={y + port.py + 4}
+          textAnchor="end"
+          fill="var(--t-node-dim)"
+          fontSize={FONT.small}
+          fontFamily="monospace"
+        >{truncate(port.name, nameChars)}</text>
+        {port.type && (
+          <text x={x + 8} y={y + port.py + 4} fill={dtypeColor(port.type.dtype)} fontSize={FONT.caption} fontFamily="monospace">
+            {truncate(type, typeChars)}
+          </text>
+        )}
+        {direction === 'LR' && (
+          <circle cx={x + w} cy={y + port.py} r={DIM.PORT_R}
+            fill={selected ? COLOR.portCircleHover : COLOR.portCircle}
+            stroke={borderColor} strokeWidth={0.5} />
+        )}
+      </g>
+    );
+  });
+}
 
 function BodyBadge({ x, y, text }: { x: number; y: number; text: string }) {
   const w = Math.min(text.length, 18) * CHAR_W.type + 10;

@@ -7,7 +7,7 @@
 import type { INamespace } from 'protobufjs/light.js';
 
 /** The OMLE format version this schema defines, from omle.proto's header. */
-export const FORMAT_VERSION = "0.7.0";
+export const FORMAT_VERSION = "0.8.0";
 
 export const protoDescriptor = {
   "nested": {
@@ -841,44 +841,6 @@ export const protoDescriptor = {
             }
           }
         },
-        "Expression": {
-          "oneofs": {
-            "kind": {
-              "oneof": [
-                "literal",
-                "ref",
-                "apply"
-              ]
-            }
-          },
-          "fields": {
-            "literal": {
-              "type": "Scalar",
-              "id": 1
-            },
-            "ref": {
-              "type": "NameRef",
-              "id": 2
-            },
-            "apply": {
-              "type": "Apply",
-              "id": 3
-            }
-          }
-        },
-        "Apply": {
-          "fields": {
-            "function": {
-              "type": "string",
-              "id": 1
-            },
-            "arguments": {
-              "rule": "repeated",
-              "type": "Expression",
-              "id": 2
-            }
-          }
-        },
         "Predicate": {
           "oneofs": {
             "kind": {
@@ -1025,7 +987,7 @@ export const protoDescriptor = {
               "id": 5
             },
             "body": {
-              "type": "Expression",
+              "type": "string",
               "id": 6
             },
             "attributes": {
@@ -1318,7 +1280,7 @@ export const protoDescriptor = {
               "id": 15
             },
             "expr": {
-              "type": "Expression",
+              "type": "string",
               "id": 16
             },
             "predicate": {

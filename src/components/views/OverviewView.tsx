@@ -5,7 +5,7 @@ import { inputFeatureRows, modelFeatures, type InputFeatureRow } from '../../mod
 import type { Selection } from '../../state.ts';
 import { FrameworkList } from '../shared/FrameworkList.tsx';
 import { nodeIcon } from '../shared/ModelIcon.tsx';
-import { formatTensorShape } from '../shared/tensorValue.ts';
+import { formatDtype, formatTensorShape } from '../shared/tensorValue.ts';
 import { getBodyType } from './NodeView.tsx';
 import { VerificationIcon, VerificationView } from './VerificationView.tsx';
 import './OverviewView.css';
@@ -36,7 +36,7 @@ function Metadata({ model }: { model: OMLEModel }) {
   const m = model.metadata;
   return (
     <details open>
-      <summary>Metadata</summary>
+      <summary>Overview</summary>
       <dl className="overview-metadata">
         {m?.name && <><dt>Name</dt><dd>{m.name}</dd></>}
         {fileSize != null && <><dt>Size</dt><dd>{formatBytes(fileSize)}{fileSizeEstimated && ' est.'}</dd></>}
@@ -97,97 +97,115 @@ function Item({ selection, icon, label, badge }: {
   );
 }
 
-function InputItem({ input, index, features = [] }: {
-  input: InputSpec; index: number; features?: InputFeatureRow[];
+function ExpandableItem<T>({ item, items, label, children }: {
+  item: ReactNode; items: T[]; label: string; children: (entry: T) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
-  const item = <Item icon="→" selection={{ kind: 'input', id: input.name, index }} badge={input.type?.dtype} />;
-  if (features.length < 2) return item;
-  const label = `${expanded ? 'Hide' : 'Show'} ${features.length} features for ${input.name}`;
+  const action = `${expanded ? 'Hide' : 'Show'} ${items.length} ${label}`;
   return <>
-    <div className="overview-input">
+    <div className="overview-expandable">
       {item}
-      <button className="overview-feature-toggle" aria-label={label} title={label}
+      <button className="overview-toggle" aria-label={action} title={action}
         aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
-        <span className="overview-count">{features.length}</span>
+        <span className="overview-count">{items.length}</span>
       </button>
     </div>
     <div id={listId} className="overview-list" hidden={!expanded}>
-      {expanded && features.map(({ name: id, globalIndex: i }) =>
-        <Item key={i + '/' + id} icon="ƒ" selection={{ kind: 'feature', id, index: i }} />)}
+      {expanded && items.map(children)}
     </div>
   </>;
 }
 
-function NodeItem({ node, path = [] }: { node: Node; path?: string[] }) {
-  return <>
-    <Item icon={nodeIcon(node, 13)} selection={{ kind: 'node', id: node.name, compositePath: path }}
-      badge={getBodyType(node)} />
-    <Group label="Child nodes" items={node.composite?.nodes}>
-      {child => <NodeItem key={child.name} node={child} path={[...path, node.name]} />}
-    </Group>
-  </>;
+function InputItem({ input, index, features = [] }: {
+  input: InputSpec; index: number; features?: InputFeatureRow[];
+}) {
+  const item = <Item icon="→" selection={{ kind: 'input', id: input.name, index }} badge={formatDtype(input.type?.dtype)} />;
+  if (features.length < 2) return item;
+  return <ExpandableItem item={item} items={features} label={`features for ${input.name}`}>
+    {({ name: id, globalIndex: i }) => <Item key={i + '/' + id} icon="ƒ" selection={{ kind: 'feature', id, index: i }} />}
+  </ExpandableItem>;
 }
 
-function ModelContents({ model }: { model: OMLEModel }) {
-  const { inputs, targets, outputs, nodes, functions } = model;
-  const features = useMemo(() => inputFeatureRows(modelFeatures(model)), [model]);
+function NodeItem({ node, path = [] }: { node: Node; path?: string[] }) {
+  const item = <Item icon={nodeIcon(node, 13)} selection={{ kind: 'node', id: node.name, compositePath: path }}
+    badge={getBodyType(node)} />;
+  const nodes = node.composite?.nodes;
+  if (!nodes?.length) return item;
+  return <ExpandableItem item={item} items={nodes} label={`child ${nodes.length === 1 ? 'node' : 'nodes'} for ${node.name}`}>
+    {child => <NodeItem key={child.name} node={child} path={[...path, node.name]} />}
+  </ExpandableItem>;
+}
+
+function ListSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <details open>
-      <summary>Model</summary>
-      <nav aria-label="Model contents">
-        <Group label="Inputs" items={inputs}>
-          {(input, index) => <InputItem key={input.name} input={input} index={index} features={features.get(input.name)} />}
-        </Group>
-        <Group label="Targets" items={targets}>
-          {({ name, kind }, index) => <Item key={name} icon="◎" selection={{ kind: 'target', id: name, index }}
-            badge={kind !== 'TARGET_KIND_UNSPECIFIED' ? kind : undefined} />}
-        </Group>
-        <Group label="Outputs" items={outputs}>
-          {({ name, type }, index) => <Item key={name} icon="←" selection={{ kind: 'output', id: name, index }} badge={type?.dtype} />}
-        </Group>
-        <Group label="Nodes" items={nodes}>
-          {node => <NodeItem key={node.name} node={node} />}
-        </Group>
-        <Group label="Functions" items={functions}>
-          {({ name }, index) => <Item key={name} icon="λ" selection={{ kind: 'function', id: name, index }} />}
-        </Group>
-      </nav>
+      <summary>{title}</summary>
+      <nav aria-label={title}>{children}</nav>
     </details>
   );
 }
 
-function EmbeddedData({ model }: { model: OMLEModel }) {
-  const { verification } = useApp();
-  const samples = model.sample_inputs?.cases;
-  const warmup = model.warmup?.cases;
-  const cases = model.verification?.cases;
-  const tensors = model.tensor_entries;
-  if (!samples?.length && !warmup?.length && !cases?.length && !tensors?.length) return null;
+function Pipeline({ model }: { model: OMLEModel }) {
+  const { inputs, targets, outputs, nodes } = model;
+  const features = useMemo(() => inputFeatureRows(modelFeatures(model)), [model]);
   return (
-    <details open>
-      <summary>Embedded data</summary>
-      <nav aria-label="Embedded data">
-        <Group label="Samples" items={samples}>
-          {({ description }, index) => <Item key={index} icon="▶" label={description || `Sample ${index + 1}`}
-            selection={{ kind: 'sample_input', id: String(index), index }} />}
-        </Group>
-        <Group label="Warmup" items={warmup}>
-          {({ description, repeat }, index) => <Item key={index} icon="⚡" label={description || `Case ${index + 1}`}
-            selection={{ kind: 'warmup', id: String(index), index }} badge={repeat != null ? '×' + repeat : undefined} />}
-        </Group>
-        <Group label="Verification cases" items={cases}>
-          {({ description }, index) => <Item key={index} icon={<VerificationIcon result={verification.results[index]} />}
-            label={description || `Case ${index + 1}`} selection={{ kind: 'verification', id: String(index), index }} />}
-        </Group>
-        <Group label="Tensors" items={tensors}>
-          {({ id, dense, sparse }, index) => <Item key={id} icon={sparse ? '⋯' : '▦'}
-            selection={{ kind: 'tensor', id, index }}
-            badge={formatTensorShape((dense ?? sparse)?.type?.shape)} />}
-        </Group>
-      </nav>
-    </details>
+    <ListSection title="Pipeline">
+      <Group label="Inputs" items={inputs}>
+        {(input, index) => <InputItem key={input.name} input={input} index={index} features={features.get(input.name)} />}
+      </Group>
+      <Group label="Targets" items={targets}>
+        {({ name, kind }, index) => <Item key={name} icon="◎" selection={{ kind: 'target', id: name, index }}
+          badge={kind !== 'TARGET_KIND_UNSPECIFIED' ? kind : undefined} />}
+      </Group>
+      <Group label="Outputs" items={outputs}>
+        {({ name, type }, index) => <Item key={name} icon="←" selection={{ kind: 'output', id: name, index }} badge={formatDtype(type?.dtype)} />}
+      </Group>
+      <Group label="Nodes" items={nodes}>
+        {node => <NodeItem key={node.name} node={node} />}
+      </Group>
+    </ListSection>
+  );
+}
+
+function Cases({ model }: { model: OMLEModel }) {
+  const { verification } = useApp();
+  const cases = model.verification?.cases;
+  const warmup = model.warmup?.cases;
+  const samples = model.sample_inputs?.cases;
+  if (!cases?.length && !warmup?.length && !samples?.length) return null;
+  return (
+    <ListSection title="Cases">
+      <Group label="Verification" items={cases}>
+        {({ description }, index) => <Item key={index} icon={<VerificationIcon result={verification.results[index]} />}
+          label={description || `Case ${index + 1}`} selection={{ kind: 'verification', id: String(index), index }} />}
+      </Group>
+      <Group label="Warmup" items={warmup}>
+        {({ description, repeat }, index) => <Item key={index} icon="⚡" label={description || `Case ${index + 1}`}
+          selection={{ kind: 'warmup', id: String(index), index }} badge={repeat != null ? '×' + repeat : undefined} />}
+      </Group>
+      <Group label="Samples" items={samples}>
+        {({ description }, index) => <Item key={index} icon="▶" label={description || `Sample ${index + 1}`}
+          selection={{ kind: 'sample_input', id: String(index), index }} />}
+      </Group>
+    </ListSection>
+  );
+}
+
+function Resources({ model }: { model: OMLEModel }) {
+  const { functions, tensor_entries: tensors } = model;
+  if (!functions?.length && !tensors?.length) return null;
+  return (
+    <ListSection title="Resources">
+      <Group label="Functions" items={functions}>
+        {({ name }, index) => <Item key={name} icon="λ" selection={{ kind: 'function', id: name, index }} />}
+      </Group>
+      <Group label="Tensors" items={tensors}>
+        {({ id, dense, sparse }, index) => <Item key={id} icon={sparse ? '⋯' : '▦'}
+          selection={{ kind: 'tensor', id, index }}
+          badge={formatTensorShape((dense ?? sparse)?.type?.shape)} />}
+      </Group>
+    </ListSection>
   );
 }
 
@@ -229,9 +247,10 @@ export function OverviewView({ visible }: { visible: boolean }) {
           onClick={() => dispatch({ type: 'SET_JSON_EDITOR', visible: !showJsonEditor })}>
           {showJsonEditor ? 'Close JSON' : 'View JSON'}
         </button>
-        <ModelContents model={model} />
+        <Pipeline model={model} />
       </div>
-      <EmbeddedData model={model} />
+      <Cases model={model} />
+      <Resources model={model} />
       <VerificationView />
       {validation && <details open={!validation.valid} data-inspector-section="validation" tabIndex={-1}>
         <summary>Validation

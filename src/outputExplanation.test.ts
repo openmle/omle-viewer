@@ -66,9 +66,7 @@ describe('debug output explanations', () => {
   });
 
   it('binds references inside derived expressions without executing source text', () => {
-    const node = { ...base, op: 'Derive', attributes: [{ name: 'expr', expr: { apply: {
-      function: 'omle.functions.multiply', arguments: [{ ref: { value: 'X' } }, { literal: { int_value: 2 } }],
-    } } }] };
+    const node = { ...base, op: 'Derive', attributes: [{ name: 'expr', expr: 'omle.functions.multiply(X, 2)' }] };
     const snapshot = { ...step, outputs: { Y: tensor([2, 6, 10, 14], 2) } };
     expect(explainOutputs({}, node, snapshot, 1)[1]).toMatchObject({
       feature: '(X * 2)', formula: '(7 * 2)', value: 14,
